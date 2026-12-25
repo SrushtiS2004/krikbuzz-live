@@ -6,18 +6,19 @@ AI-powered real-time cricket match centre with live scores, ball-by-ball updates
 
 - **Frontend:** React, Vite, JavaScript
 - **Backend:** Node.js, Express, JavaScript
-- **Database (planned for later phases):** PostgreSQL with Prisma
+- **Database:** PostgreSQL with Prisma ORM
 - **Real-time (planned for later phases):** Native WebSockets (`ws`)
 
-## Current Feature Status (Phase 1: Project Foundation)
+## Current Feature Status (Phase 2: Database & Data Model)
 
 - [x] Separate `frontend/` (React + Vite) and `backend/` (Express) setup
 - [x] Express server with JSON middleware, CORS, and `.env` configuration
 - [x] `GET /api/health` endpoint returning `{"status":"ok"}`
-- [x] Mobile-responsive Krikbuzz Live landing page with live backend health check (loading, connected, and error states)
+- [x] Mobile-responsive Krikbuzz Live landing page with live backend health check
+- [x] PostgreSQL + Prisma ORM schema (`User`, `Match`, `MatchCycle`, `Innings`, `Player`, `Ball`, `Prediction`, `ChatMessage`)
+- [x] Reusable Prisma client (`backend/src/db/prisma.js`) and idempotent demo seed (`backend/prisma/seed.js`)
 - [ ] Authentication & roles (planned)
-- [ ] PostgreSQL + Prisma data model & ball simulator (planned)
-- [ ] WebSocket live feed & reconnect replay (planned)
+- [ ] Ball simulator & WebSocket live feed (planned)
 - [ ] Predictions, leaderboard, fan chat & AI features (planned)
 
 ## Project Structure
@@ -25,7 +26,12 @@ AI-powered real-time cricket match centre with live scores, ball-by-ball updates
 ```text
 krikbuzz-live/
 ├── backend/
+│   ├── prisma/
+│   │   ├── schema.prisma
+│   │   └── seed.js
 │   ├── src/
+│   │   ├── db/
+│   │   │   └── prisma.js
 │   │   ├── routes/
 │   │   │   └── health.js
 │   │   ├── app.js
@@ -43,6 +49,7 @@ krikbuzz-live/
 │   ├── index.html
 │   ├── package.json
 │   └── vite.config.js
+├── ARCHITECTURE.md
 ├── .gitignore
 └── README.md
 ```
@@ -52,13 +59,18 @@ krikbuzz-live/
 ### Prerequisites
 
 - Node.js 20+ and npm
+- PostgreSQL 15+ running locally (or accessible via `DATABASE_URL`)
 
-### 1. Run the Backend
+### 1. Configure & Run the Backend
 
 ```bash
 cd backend
 cp .env.example .env
+# Edit .env and set DATABASE_URL to your PostgreSQL database
 npm install
+npx prisma generate
+npx prisma migrate dev --name init
+npx prisma db seed
 npm run dev
 ```
 
