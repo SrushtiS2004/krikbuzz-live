@@ -1,28 +1,25 @@
 # Krikbuzz Live
 
-AI-powered real-time cricket match centre with live scores, ball-by-ball updates, predictions, fan chat, and grounded AI commentary.
+AI-powered real-time cricket match centre with live scores, ordered WebSocket replay, over predictions, moderated fan chat, and grounded AI commentary & Q&A.
 
 ## Technology Stack
 
-- **Frontend:** React, Vite, JavaScript
-- **Backend:** Node.js, Express, JavaScript (`bcrypt`, `jsonwebtoken`)
-- **Database:** PostgreSQL with Prisma ORM
+- **Frontend:** React 18, Vite 6, JavaScript (mobile-first CSS)
+- **Backend:** Node.js 24, Express 4, JavaScript (ESM), native WebSockets (`ws`)
+- **Database:** PostgreSQL 17 with Prisma ORM (`6.19.3`)
+- **Auth:** `bcrypt` + `jsonwebtoken` (JWT Bearer auth, `FAN` / `ADMIN` roles)
+- **AI (Configurable):** Gemini, Groq, or OpenRouter (with deterministic factual fallback when no API key is configured)
 - **Testing:** Node.js built-in test runner (`node --test`) + `supertest`
-- **Real-time (planned for later phases):** Native WebSockets (`ws`)
 
-## Current Feature Status (Phase 3: Auth & Role-Based Authorization)
+## Feature Status
 
-- [x] Separate `frontend/` (React + Vite) and `backend/` (Express) setup
-- [x] Express server with JSON middleware, CORS, and `.env` configuration
-- [x] `GET /api/health` endpoint returning `{"status":"ok"}`
-- [x] Mobile-responsive Krikbuzz Live UI with live backend health check
-- [x] PostgreSQL + Prisma ORM schema (`User`, `Match`, `MatchCycle`, `Innings`, `Player`, `Ball`, `Prediction`, `ChatMessage`)
-- [x] Reusable Prisma client (`backend/src/db/prisma.js`) and idempotent demo + admin seed (`backend/prisma/seed.js`)
-- [x] `POST /api/auth/signup`, `POST /api/auth/login`, `GET /api/auth/me` with `bcrypt` hashing & JWT Bearer auth
-- [x] Server-side `authenticate`, `requireFan`, and `requireAdmin` middleware
-- [x] Responsive React login/signup forms, session persistence, logout, and authenticated dashboard placeholder
-- [ ] Ball simulator & WebSocket live feed (planned)
-- [ ] Predictions, leaderboard, fan chat & AI features (planned)
+- [x] **M1 — Auth & Roles:** Signup, login, logout, `bcrypt` hashing, JWT expiry, server-side `FAN` / `ADMIN` enforcement, idempotent admin seed.
+- [x] **M2 — Live Feed & Simulator:** Always-live `"demo"` match (`India vs Australia`), automatic simulator (`2.5s` interval), atomic monotonic `seq` numbers, innings transitions, chase completion, match looping, full batting/bowling stats.
+- [x] **M3 — Native WebSocket & Replay:** `/ws?matchId=<id>&since=<seq>`, ordered replay-to-live transition with zero gaps/duplicates, 30s heartbeat, exponential backoff reconnect, 50-client broadcast test under 1s.
+- [x] **M4 — Predictions & Leaderboard:** `0-5`, `6-10`, `11+` buckets, locked on first delivery (including illegal balls), exact (`10`) / adjacent (`3`) / other (`0`) scoring, idempotent settlement, live WS leaderboard updates.
+- [x] **M5 — Fan Chat & Moderation:** Real-time chat, 5 msgs / 10s rate limit (`429`), baseline + AI moderation (`422` on abuse, fail-closed `503` if configured AI fails).
+- [x] **M6 — AI Commentary & Ask the Match:** Async bounded-queue commentary (`ai` or `fallback` label, never blocks live feed), grounded Q&A from PostgreSQL with off-topic refusal.
+- [x] **M7 — Product Quality:** Mobile-responsive dark UI, loading/empty/error/reconnecting states, accessible labels and keyboard focus states.
 
 ## Project Structure
 
@@ -34,33 +31,45 @@ krikbuzz-live/
 │   │   ├── schema.prisma
 │   │   └── seed.js
 │   ├── src/
-│   │   ├── config/
-│   │   │   └── env.js
-│   │   ├── db/
-│   │   │   └── prisma.js
-│   │   ├── middleware/
-│   │   │   └── auth.js
+│   │   ├── config/env.js
+│   │   ├── db/prisma.js
+│   │   ├── events/matchEvents.js
+│   │   ├── middleware/auth.js
 │   │   ├── routes/
 │   │   │   ├── auth.js
-│   │   │   └── health.js
+│   │   │   ├── health.js
+│   │   │   └── matches.js
+│   │   ├── services/
+│   │   │   ├── aiService.js
+│   │   │   ├── cricketEngine.js
+│   │   │   ├── matchService.js
+│   │   │   ├── predictionService.js
+│   │   │   └── simulator.js
 │   │   ├── utils/
-│   │   │   └── auth.js
+│   │   │   ├── auth.js
+│   │   │   └── rateLimit.js
+│   │   ├── ws/hub.js
 │   │   ├── app.js
 │   │   └── server.js
 │   ├── tests/
-│   │   └── auth.test.js
+│   │   ├── auth.test.js
+│   │   ├── features.test.js
+│   │   ├── matches.test.js
+│   │   └── ws.test.js
 │   ├── .env.example
 │   └── package.json
 ├── frontend/
 │   ├── src/
 │   │   ├── api/
 │   │   │   ├── auth.js
-│   │   │   └── health.js
+│   │   │   ├── health.js
+│   │   │   └── match.js
 │   │   ├── components/
 │   │   │   ├── AuthForm.jsx
-│   │   │   └── DashboardPlaceholder.jsx
-│   │   ├── context/
-│   │   │   └── AuthContext.jsx
+│   │   │   ├── DashboardPlaceholder.jsx
+│   │   │   └── MatchCentre.jsx
+│   │   ├── context/AuthContext.jsx
+│   │   ├── hooks/useMatchSocket.js
 │   │   ├── App.jsx
 │   │   ├── index.css
 │   │   └── main.jsx
@@ -73,42 +82,42 @@ krikbuzz-live/
 └── README.md
 ```
 
-## Getting Started
+## Required API Contract
 
-### Prerequisites
+| Method | Path | Auth | Description |
+| :--- | :--- | :--- | :--- |
+| `GET` | `/api/health` | Public | Returns `{"status":"ok"}` |
+| `POST` | `/api/auth/signup` | Public | `{name, email, password}` → `{token, user}` (always `FAN`) |
+| `POST` | `/api/auth/login` | Public | `{email, password}` → `{token, user}` |
+| `GET` | `/api/auth/me` | Bearer | Returns current authenticated user |
+| `GET` | `/api/matches` | Public | Lists matches with live scoreboard summary |
+| `GET` | `/api/matches/:id` | Public | Full match summary, batting/bowling stats, recent balls |
+| `GET` | `/api/matches/:id/balls?since=0` | Public | Returns `{balls: [...]}` ordered by `seq ASC` |
+| `POST` | `/api/matches/:id/simulate` | `ADMIN` | Commits one delivery (`outcome` optional) |
+| `POST` | `/api/matches/:id/predictions` | Bearer | `{innings, over, bucket}` (`0-5` \| `6-10` \| `11+`) |
+| `GET` | `/api/matches/:id/leaderboard` | Public | Returns ranked prediction leaderboard |
+| `GET` | `/api/matches/:id/chat` | Public | Recent 50 chat messages |
+| `POST` | `/api/matches/:id/chat` | Bearer | `{text}` (rate limit 5/10s, moderation `422`) |
+| `POST` | `/api/matches/:id/ask` | Public | `{question}` → `{answer, source}` |
+| `WS` | `/ws?matchId=<id>&since=<seq>` | Public | Streams missed balls then live `ball`, `commentary`, `leaderboard`, `chat` |
 
-- Node.js 20+ and npm
-- PostgreSQL 15+ running locally (or accessible via `DATABASE_URL`)
+## Local Setup
 
-### 1. Configure & Run the Backend
+### 1. Backend
 
 ```bash
 cd backend
 cp .env.example .env
-# Edit .env and set DATABASE_URL, JWT_SECRET, ADMIN_EMAIL, and ADMIN_PASSWORD
+# Set DATABASE_URL, JWT_SECRET, ADMIN_EMAIL, ADMIN_PASSWORD
+# Optionally set GEMINI_API_KEY, GROQ_API_KEY, or OPENROUTER_API_KEY
 npm install
 npx prisma generate
-npx prisma migrate dev --name init
+npx prisma migrate deploy
 npx prisma db seed
 npm run dev
 ```
 
-The backend listens on `http://localhost:5000` by default and exposes:
-- `GET /api/health`
-- `POST /api/auth/signup`
-- `POST /api/auth/login`
-- `GET /api/auth/me`
-
-### 2. Run Backend Tests
-
-```bash
-cd backend
-npm test
-```
-
-### 3. Run the Frontend
-
-Open a second terminal:
+### 2. Frontend
 
 ```bash
 cd frontend
@@ -117,10 +126,36 @@ npm install
 npm run dev
 ```
 
-The frontend runs on `http://localhost:5173` and connects to `VITE_API_BASE_URL` (`http://localhost:5000` by default).
+Open `http://localhost:5173`.
+
+### 3. Automated Tests
+
+```bash
+cd backend
+npm test
+```
+
+## Deployment Notes
+
+- **Backend + PostgreSQL (e.g., Render / Railway / Fly.io):**
+  - Build command: `npm install && npx prisma generate && npx prisma migrate deploy && npx prisma db seed`
+  - Start command: `npm start`
+  - Set env vars: `DATABASE_URL`, `JWT_SECRET`, `JWT_EXPIRES_IN`, `CORS_ORIGIN` (your deployed frontend URL), `ADMIN_EMAIL`, `ADMIN_PASSWORD`, `SIMULATOR_INTERVAL_MS=2500`, and optional `GEMINI_API_KEY` / `GROQ_API_KEY` / `OPENROUTER_API_KEY`.
+  - Health check path: `/api/health`.
+- **Frontend (e.g., Vercel / Netlify):**
+  - Root directory: `frontend`
+  - Build command: `npm run build`
+  - Output directory: `dist`
+  - Set env vars: `VITE_API_BASE_URL` (`https://<backend-url>`) and `VITE_WS_BASE_URL` (`wss://<backend-url>`).
+
+## Known Limitations
+
+- No LLM API key is configured in this repository yet, so commentary runs in **factual fallback** mode and Q&A uses **PostgreSQL deterministic** lookups until `GEMINI_API_KEY`, `GROQ_API_KEY`, or `OPENROUTER_API_KEY` is added to the runtime environment.
+- Chat rate limiting uses an in-memory sliding window (suitable for single-instance deployment; move to Redis for multi-instance horizontal scaling).
 
 ## AI Usage Log
 
-- **Phase 1 (Project Foundation):** Used AI coding assistant (Antigravity / Gemini) to scaffold the initial Express health server, React + Vite landing page, `.gitignore`, and `README.md`. Verified manually via local server probe and production build.
-- **Phase 2 (Database & Data Model):** Used AI coding assistant to design the Prisma PostgreSQL schema (`User`, `Match`, `MatchCycle`, `Innings`, `Player`, `Ball`, `Prediction`, `ChatMessage`), idempotent demo seed script, and `ARCHITECTURE.md`. Verified via `prisma migrate dev`, double-run `prisma db seed`, and `psql` row inspection.
-- **Phase 3 (Authentication & RBAC):** Used AI coding assistant to implement `bcrypt` + JWT authentication routes, role-based middleware, idempotent admin seeding, React `AuthContext` + auth UI, and `node --test` + `supertest` integration tests. Verified via 10 automated backend tests and `vite build`.
+- **Phase 1 (Foundation):** Used AI coding assistant (Antigravity) to scaffold Express health server, React + Vite UI, `.gitignore`, and `README.md`.
+- **Phase 2 (Database & Data Model):** Used AI assistant to design the Prisma schema, migration, idempotent seed, and `ARCHITECTURE.md`.
+- **Phase 3 (Auth & RBAC):** Used AI assistant to implement `bcrypt` + JWT auth, role middleware, admin seeding, React `AuthContext`, and integration tests.
+- **Phases 4–13 (Full Match Centre):** Used AI assistant to build the cricket scoring engine, continuous demo simulator, native `ws` hub with replay, responsive dashboard, predictions/leaderboard, rate-limited moderated chat, grounded AI service (with Gemini/Groq/OpenRouter support + factual fallback), comprehensive test suite, and documentation.

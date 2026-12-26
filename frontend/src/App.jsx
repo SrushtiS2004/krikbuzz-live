@@ -1,14 +1,15 @@
 import { useCallback, useEffect, useState } from 'react';
 import { fetchHealthStatus } from './api/health';
 import AuthForm from './components/AuthForm';
-import DashboardPlaceholder from './components/DashboardPlaceholder';
+import MatchCentre from './components/MatchCentre';
 import { useAuth } from './context/AuthContext';
 
 export default function App() {
-  const { user, isAuthenticated, isCheckingSession, logout } = useAuth();
-  const [status, setStatus] = useState('loading'); // 'loading' | 'connected' | 'error'
+  const { user, token, isAuthenticated, isCheckingSession, logout } = useAuth();
+  const [status, setStatus] = useState('loading');
   const [errorMessage, setErrorMessage] = useState('');
   const [lastChecked, setLastChecked] = useState(null);
+  const [showAuthModal, setShowAuthModal] = useState(false);
 
   const checkBackend = useCallback(async (signal) => {
     setStatus('loading');
@@ -34,6 +35,12 @@ export default function App() {
     return () => controller.abort();
   }, [checkBackend]);
 
+  useEffect(() => {
+    if (isAuthenticated) {
+      setShowAuthModal(false);
+    }
+  }, [isAuthenticated]);
+
   return (
     <div className="page">
       <header className="header">
@@ -49,76 +56,65 @@ export default function App() {
           </div>
 
           <div className="header-right">
-            {isAuthenticated && user && (
-              <div className="user-chip">
-                <span>{user.name}</span>
-                <span className="user-chip-role">{user.role}</span>
-              </div>
+            <span
+              className={`health-dot-pill status-${status}`}
+              title={
+                status === 'connected'
+                  ? `API connected (${lastChecked})`
+                  : errorMessage || 'Checking API'
+              }
+            >
+              <span className="status-dot" aria-hidden="true" />
+              {status === 'connected'
+                ? 'API OK'
+                : status === 'loading'
+                  ? 'API...'
+                  : 'API Down'}
+            </span>
+
+            {isAuthenticated && user ? (
+              <>
+                <div className="user-chip">
+                  <span>{user.name}</span>
+                  <span className="user-chip-role">{user.role}</span>
+                </div>
+                <button
+                  type="button"
+                  className="secondary-button"
+                  onClick={logout}
+                >
+                  Log Out
+                </button>
+              </>
+            ) : (
+              <button
+                type="button"
+                className="primary-button btn-sm"
+                onClick={() => setShowAuthModal((v) => !v)}
+              >
+                {showAuthModal ? 'Back to Match' : 'Log In / Sign Up'}
+              </button>
             )}
-            <div className="phase-pill">Phase 3 · Auth</div>
           </div>
         </div>
       </header>
 
       <main className="main">
         <div className="stack">
-          <section className="card" aria-label="Backend connection status">
-            <div
-              className={`status-panel status-${status}`}
-              role="status"
-              aria-live="polite"
-            >
-              <div className="status-row">
-                <div>
-                  <div className="status-header">
-                    <span className="status-dot" aria-hidden="true" />
-                    <span className="status-label">
-                      {status === 'loading' && 'Checking backend connection...'}
-                      {status === 'connected' && 'Backend Connected'}
-                      {status === 'error' && 'Backend Unavailable'}
-                    </span>
-                  </div>
-                  <p className="status-detail">
-                    {status === 'loading' && (
-                      <>
-                        Contacting <code>/api/health</code>...
-                      </>
-                    )}
-                    {status === 'connected' && (
-                      <>
-                        API health check returned <code>{`{"status":"ok"}`}</code>
-                        {lastChecked ? ` · Last checked at ${lastChecked}` : ''}
-                      </>
-                    )}
-                    {status === 'error' && (
-                      <>
-                        {errorMessage}
-                        {lastChecked ? ` · Last checked at ${lastChecked}` : ''}
-                      </>
-                    )}
-                  </p>
-                </div>
-
-                <button
-                  type="button"
-                  className="secondary-button"
-                  onClick={() => checkBackend()}
-                  disabled={status === 'loading'}
-                >
-                  {status === 'loading' ? 'Checking...' : 'Re-check'}
-                </button>
-              </div>
-            </div>
-          </section>
-
           {isCheckingSession ? (
             <section className="card" aria-busy="true">
               <p className="card-subtitle">Restoring your session...</p>
             </section>
-          ) : isAuthenticated && user ? (
-            <DashboardPlaceholder user={user} onLogout={logout} />
-          ) : (
+          ) : showAuthModal && !isAuthenticated ? (
             <AuthForm />
+          ) : (
+            <MatchCentre
+              matchId="demo"
+              user={user}
+              token={token}
+              isAuthenticated={isAuthenticated}
+              onOpenAuth={() => setShowAuthModal(true)}
+            />
           )}
         </div>
       </main>

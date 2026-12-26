@@ -8,6 +8,11 @@ import {
   formatOvers,
   generateDeliveryOutcome,
 } from './cricketEngine.js';
+import {
+  settleOverPredictions,
+  settleRemainingInningsPredictions,
+} from './predictionService.js';
+import { enqueueBallCommentary } from './aiService.js';
 
 export function formatBallPayload(ball, extra = {}) {
   return {
@@ -363,6 +368,18 @@ export async function simulateNextBall(matchId, presetOutcome) {
       ball: formatBallPayload(createdBall, {
         inningsNumber: currentInnings.inningsNumber,
       }),
+      scoreboard: {
+        id: currentInnings.id,
+        inningsNumber: currentInnings.inningsNumber,
+        battingTeam: currentInnings.battingTeam,
+        bowlingTeam: currentInnings.bowlingTeam,
+        runs: newRuns,
+        wickets: newWickets,
+        legalBalls: newLegalBalls,
+        overs: formatOvers(newLegalBalls),
+        runRate: calculateRunRate(newRuns, newLegalBalls),
+        status: inningsEnded ? 'COMPLETED' : 'LIVE',
+      },
       inningsCompleted: inningsEnded,
       completedInningsId: inningsEnded ? currentInnings.id : null,
       completedOver:
@@ -377,14 +394,40 @@ export async function simulateNextBall(matchId, presetOutcome) {
     };
   });
 
-  const matchSummary = await getMatchSummary(matchId);
   const payload = {
     ...txResult.ball,
-    scoreboard: matchSummary?.currentInnings || null,
-    match: matchSummary,
+    scoreboard: txResult.scoreboard,
   };
 
   matchEvents.publishBall(matchId, payload);
+
+  // Run prediction settlement after ball broadcast commits (never blocks live ball)
+  if (txResult.completedOver) {
+    await settleOverPredictions({
+      matchId,
+      inningsId: txResult.inningsId,
+      over: txResult.completedOver,
+    }).catch((err) =>
+      console.error('Prediction over settlement error:', err.message)
+    );
+  }
+  if (txResult.inningsCompleted && txResult.completedInningsId) {
+    await settleRemainingInningsPredictions({
+      matchId,
+      inningsId: txResult.completedInningsId,
+    }).catch((err) =>
+      console.error('Prediction innings settlement error:', err.message)
+    );
+  }
+
+  // Enqueue AI/fallback commentary asynchronously (never blocks simulation or WS ball)
+  enqueueBallCommentary({
+    matchId,
+    ball: txResult.ball,
+    scoreboard: txResult.scoreboard,
+  });
+
+  const matchSummary = await getMatchSummary(matchId);
 
   return {
     ball: txResult.ball,
