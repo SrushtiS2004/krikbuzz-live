@@ -1,5 +1,6 @@
 import 'dotenv/config';
 import { prisma } from '../src/db/prisma.js';
+import { hashPassword, normalizeEmail } from '../src/utils/auth.js';
 
 const DEMO_MATCH = {
   id: 'demo',
@@ -118,6 +119,47 @@ async function main() {
     inningsId: innings.id,
     playerCount: PLAYERS.length,
   });
+
+  await seedAdminUser();
+}
+
+export async function seedAdminUser() {
+  const adminEmail = normalizeEmail(process.env.ADMIN_EMAIL);
+  const adminPassword = process.env.ADMIN_PASSWORD || '';
+  const adminName = (process.env.ADMIN_NAME || 'Krikbuzz Admin').trim();
+
+  if (!adminEmail || !adminPassword) {
+    console.log(
+      'Skipping admin seed: ADMIN_EMAIL and ADMIN_PASSWORD must both be set.'
+    );
+    return null;
+  }
+
+  const passwordHash = await hashPassword(adminPassword);
+
+  const admin = await prisma.user.upsert({
+    where: { email: adminEmail },
+    update: {
+      name: adminName,
+      passwordHash,
+      role: 'ADMIN',
+    },
+    create: {
+      name: adminName,
+      email: adminEmail,
+      passwordHash,
+      role: 'ADMIN',
+    },
+    select: {
+      id: true,
+      name: true,
+      email: true,
+      role: true,
+    },
+  });
+
+  console.log('Admin user ensured:', { id: admin.id, email: admin.email, role: admin.role });
+  return admin;
 }
 
 main()

@@ -1,7 +1,11 @@
 import { useCallback, useEffect, useState } from 'react';
 import { fetchHealthStatus } from './api/health';
+import AuthForm from './components/AuthForm';
+import DashboardPlaceholder from './components/DashboardPlaceholder';
+import { useAuth } from './context/AuthContext';
 
 export default function App() {
+  const { user, isAuthenticated, isCheckingSession, logout } = useAuth();
   const [status, setStatus] = useState('loading'); // 'loading' | 'connected' | 'error'
   const [errorMessage, setErrorMessage] = useState('');
   const [lastChecked, setLastChecked] = useState(null);
@@ -44,67 +48,79 @@ export default function App() {
             </div>
           </div>
 
-          <div className="phase-pill">Phase 1 · Foundation</div>
+          <div className="header-right">
+            {isAuthenticated && user && (
+              <div className="user-chip">
+                <span>{user.name}</span>
+                <span className="user-chip-role">{user.role}</span>
+              </div>
+            )}
+            <div className="phase-pill">Phase 3 · Auth</div>
+          </div>
         </div>
       </header>
 
       <main className="main">
-        <section className="hero-card" aria-labelledby="welcome-heading">
-          <h2 id="welcome-heading" className="hero-title">
-            Match Centre Foundation Ready
-          </h2>
-          <p className="hero-description">
-            Mobile-first live cricket experience with real-time ball-by-ball
-            updates, predictions, fan chat, and AI commentary coming in upcoming
-            phases.
-          </p>
+        <div className="stack">
+          <section className="card" aria-label="Backend connection status">
+            <div
+              className={`status-panel status-${status}`}
+              role="status"
+              aria-live="polite"
+            >
+              <div className="status-row">
+                <div>
+                  <div className="status-header">
+                    <span className="status-dot" aria-hidden="true" />
+                    <span className="status-label">
+                      {status === 'loading' && 'Checking backend connection...'}
+                      {status === 'connected' && 'Backend Connected'}
+                      {status === 'error' && 'Backend Unavailable'}
+                    </span>
+                  </div>
+                  <p className="status-detail">
+                    {status === 'loading' && (
+                      <>
+                        Contacting <code>/api/health</code>...
+                      </>
+                    )}
+                    {status === 'connected' && (
+                      <>
+                        API health check returned <code>{`{"status":"ok"}`}</code>
+                        {lastChecked ? ` · Last checked at ${lastChecked}` : ''}
+                      </>
+                    )}
+                    {status === 'error' && (
+                      <>
+                        {errorMessage}
+                        {lastChecked ? ` · Last checked at ${lastChecked}` : ''}
+                      </>
+                    )}
+                  </p>
+                </div>
 
-          <div
-            className={`status-panel status-${status}`}
-            role="status"
-            aria-live="polite"
-          >
-            <div className="status-header">
-              <span className="status-dot" aria-hidden="true" />
-              <span className="status-label">
-                {status === 'loading' && 'Checking backend connection...'}
-                {status === 'connected' && 'Backend Connected'}
-                {status === 'error' && 'Backend Unavailable'}
-              </span>
+                <button
+                  type="button"
+                  className="secondary-button"
+                  onClick={() => checkBackend()}
+                  disabled={status === 'loading'}
+                >
+                  {status === 'loading' ? 'Checking...' : 'Re-check'}
+                </button>
+              </div>
             </div>
+          </section>
 
-            {status === 'loading' && (
-              <p className="status-detail">
-                Contacting <code>/api/health</code>...
-              </p>
-            )}
-
-            {status === 'connected' && (
-              <p className="status-detail">
-                API health check returned <code>{`{"status":"ok"}`}</code>
-                {lastChecked ? ` · Last checked at ${lastChecked}` : ''}
-              </p>
-            )}
-
-            {status === 'error' && (
-              <p className="status-detail">
-                {errorMessage}
-                {lastChecked ? ` · Last checked at ${lastChecked}` : ''}
-              </p>
-            )}
-
-            <div className="status-actions">
-              <button
-                type="button"
-                className="retry-button"
-                onClick={() => checkBackend()}
-                disabled={status === 'loading'}
-              >
-                {status === 'loading' ? 'Checking...' : 'Re-check Status'}
-              </button>
-            </div>
-          </div>
-        </section>
+          {isCheckingSession ? (
+            <section className="card" aria-busy="true">
+              <p className="card-subtitle">Restoring your session...</p>
+            </section>
+          ) : isAuthenticated && user ? (
+            <DashboardPlaceholder user={user} onLogout={logout} />
+          ) : (
+            <AuthForm />
+          )}
+        </div>
       </main>
     </div>
   );

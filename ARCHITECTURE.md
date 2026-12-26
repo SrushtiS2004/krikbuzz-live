@@ -36,3 +36,15 @@ The PostgreSQL schema is defined in `backend/prisma/schema.prisma` and designed 
 
 - **Monotonic `seq` on `Match` + `Ball`:** Keeping `lastBallSeq` on `Match` and `@@unique([matchId, seq])` on `Ball` guarantees that reconnecting WebSocket clients never miss or duplicate balls even when the demo match cycles or the server restarts.
 - **Separating `MatchCycle` from `Match`:** Instead of deleting historical balls/predictions when the demo match loops, each loop creates a new `MatchCycle`, keeping match ID `"demo"` stable while preserving clean per-cycle innings and prediction uniqueness.
+
+## Authentication & Authorization (Phase 3)
+
+### Backend Flow
+1. **Signup (`POST /api/auth/signup`)**: Validates `name`, normalized `email`, and `password` (min 6 chars), hashes the password with `bcrypt` (10 salt rounds), and creates a `User` with `role: 'FAN'` enforced on the server (any client-supplied `role` is ignored). Duplicate emails are rejected with HTTP `409` via Prisma's `P2002` unique constraint handler.
+2. **Login (`POST /api/auth/login`)**: Normalizes `email`, verifies the password against `passwordHash` using `bcrypt.compare`, and returns a signed HS256 JWT (`{ sub, email, role }`) with expiration (`JWT_EXPIRES_IN`) plus a sanitized user object (`passwordHash` is never returned).
+3. **Middleware (`authenticate`, `requireRole`, `requireFan`, `requireAdmin`)**: Extracts `Authorization: Bearer <token>`, verifies the JWT signature and expiry, loads the current user from PostgreSQL, and enforces roles on the server (`401` for missing/invalid/expired auth, `403` for insufficient role permissions).
+4. **Admin Account**: Seeded idempotently from `ADMIN_NAME`, `ADMIN_EMAIL`, and `ADMIN_PASSWORD` environment variables in `backend/prisma/seed.js`—never via public signup.
+
+### Frontend Session Storage Trade-off
+- **Choice:** JWT and sanitized user metadata are persisted in `localStorage` (`krikbuzz_auth_session`) and re-validated on startup via `GET /api/auth/me`.
+- **Trade-off:** `localStorage` is simple and works cleanly across separate frontend/backend origins without CSRF configuration, which fits the Bearer-token API contract (`Authorization: Bearer <token>`). The trade-off is that `localStorage` is readable by JavaScript (so XSS protection via React's default escaping and strict input handling is essential), whereas `httpOnly` cookies mitigate XSS token theft at the cost of requiring CSRF protection and same-site/CORS cookie tuning.
