@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   askMatch,
   fetchChatHistory,
@@ -13,11 +13,23 @@ import { useMatchSocket } from '../hooks/useMatchSocket';
 
 function formatBallBadge(ball) {
   if (ball.isWicket) return { label: 'W', cls: 'pill-wicket' };
-  if (ball.extraType === 'WIDE') return { label: `${ball.extras}Wd`, cls: 'pill-extra' };
-  if (ball.extraType === 'NO_BALL') return { label: `${ball.runs + ball.extras}Nb`, cls: 'pill-extra' };
+  if (ball.extraType === 'WIDE')
+    return { label: `${ball.extras}Wd`, cls: 'pill-extra' };
+  if (ball.extraType === 'NO_BALL')
+    return { label: `${ball.runs + ball.extras}Nb`, cls: 'pill-extra' };
   if (ball.runs === 6) return { label: '6', cls: 'pill-six' };
   if (ball.runs === 4) return { label: '4', cls: 'pill-four' };
+  if (ball.runs === 0) return { label: '0', cls: 'pill-dot' };
   return { label: String(ball.runs), cls: 'pill-run' };
+}
+
+function getInitials(name = 'F') {
+  return name
+    .trim()
+    .split(/\s+/)
+    .slice(0, 2)
+    .map((p) => p[0]?.toUpperCase() || '')
+    .join('');
 }
 
 export default function MatchCentre({
@@ -34,7 +46,8 @@ export default function MatchCentre({
   const [chatMessages, setChatMessages] = useState([]);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState('');
-  const [activeTab, setActiveTab] = useState('feed');
+  const [mainTab, setMainTab] = useState('commentary'); // 'commentary' | 'scorecard' | 'ask'
+  const [sideTab, setSideTab] = useState('predict'); // 'predict' | 'chat' (mobile switcher)
 
   // Prediction form state
   const [predBucket, setPredBucket] = useState('6-10');
@@ -46,10 +59,11 @@ export default function MatchCentre({
   const [chatInput, setChatInput] = useState('');
   const [chatStatus, setChatStatus] = useState({ type: '', text: '' });
   const [chatSending, setChatSending] = useState(false);
+  const chatEndRef = useRef(null);
 
   // Ask the Match state
   const [question, setQuestion] = useState('');
-  const [askAnswer, setAskAnswer] = useState(null);
+  const [askHistory, setAskHistory] = useState([]);
   const [askError, setAskError] = useState('');
   const [askLoading, setAskLoading] = useState(false);
 
@@ -94,6 +108,10 @@ export default function MatchCentre({
       .catch(() => {});
   }, [matchId, isAuthenticated, token]);
 
+  useEffect(() => {
+    chatEndRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+  }, [chatMessages.length]);
+
   const handleWsBall = useCallback(
     (ballMsg) => {
       setBalls((prev) => {
@@ -116,7 +134,6 @@ export default function MatchCentre({
         );
       }
 
-      // Refresh full scorecard when wickets fall, overs finish, or innings change
       if (
         ballMsg.isWicket ||
         (ballMsg.scoreboard && ballMsg.scoreboard.legalBalls % 6 === 0)
@@ -199,7 +216,7 @@ export default function MatchCentre({
       });
       setPredStatus({
         type: 'success',
-        text: `Prediction saved for Innings ${res.prediction.innings}, Over ${res.prediction.over}: ${res.prediction.bucket} runs.`,
+        text: `Locked in Over ${res.prediction.over}: ${res.prediction.bucket} runs`,
       });
       setMyPredictions((prev) => [res.prediction, ...prev]);
     } catch (err) {
@@ -229,15 +246,19 @@ export default function MatchCentre({
     }
   };
 
-  const handleAskSubmit = async (e) => {
-    e.preventDefault();
-    const trimmed = question.trim();
+  const handleAskSubmit = async (e, presetText) => {
+    if (e) e.preventDefault();
+    const trimmed = (presetText ?? question).trim();
     if (!trimmed) return;
     setAskError('');
     setAskLoading(true);
     try {
       const res = await askMatch(matchId, trimmed);
-      setAskAnswer(res);
+      setAskHistory((prev) => [
+        { q: trimmed, a: res.answer, source: res.source, id: Date.now() },
+        ...prev,
+      ]);
+      if (!presetText) setQuestion('');
     } catch (err) {
       setAskError(err.message);
     } finally {
@@ -260,7 +281,8 @@ export default function MatchCentre({
 
   if (loading) {
     return (
-      <section className="card" aria-busy="true">
+      <section className="card loading-card" aria-busy="true">
+        <div className="spinner" aria-hidden="true" />
         <p className="card-subtitle">Loading live match centre...</p>
       </section>
     );
@@ -278,31 +300,49 @@ export default function MatchCentre({
           onClick={loadMatchData}
           style={{ marginTop: '0.75rem' }}
         >
-          Retry
+          Retry Connection
         </button>
       </section>
     );
   }
 
   const ci = match?.currentInnings;
+  const inn1 = match?.innings1Summary;
+  const inn2 = match?.innings2Summary;
+  const runsNeeded =
+    match?.target != null && ci ? Math.max(0, match.target - ci.runs) : null;
 
   return (
-    <div className="match-centre">
-      <section className="card scoreboard-card" aria-label="Live scoreboard">
-        <div className="scoreboard-top">
-          <div className="live-indicator">
-            <span className="live-dot" aria-hidden="true" />
-            <span>LIVE · Cycle {match.currentCycleNumber}</span>
+    <div className="mc-wrapper">
+      {/* Hero Broadcast Scoreboard */}
+      <section className="hero-scoreboard" aria-label="Live scoreboard">
+        <div className="hero-top-bar">
+          <div className="hero-badges">
+            <span className="live-badge">
+              <span className="live-dot" aria-hidden="true" />
+              LIVE
+            </span>
+            <span className="meta-pill">
+              Cycle {match.currentCycleNumber} · Innings{' '}
+              {match.currentInningsNumber}
+            </span>
+            <span className="meta-pill">{match.oversPerInnings} Overs</span>
           </div>
 
-          <div className="ws-status-group">
-            <span className={`ws-pill ws-${connectionState}`}>
-              WS: {connectionState} · seq #{lastSeq}
+          <div className="hero-actions">
+            <span
+              className={`ws-badge ws-${connectionState}`}
+              title="Real-time WebSocket stream status"
+            >
+              <span className="status-dot" aria-hidden="true" />
+              {connectionState === 'connected'
+                ? `Live Sync · #${lastSeq}`
+                : `${connectionState} · #${lastSeq}`}
             </span>
             {user?.role === 'ADMIN' && (
               <button
                 type="button"
-                className="secondary-button"
+                className="admin-sim-btn"
                 onClick={handleAdminSimulate}
                 disabled={simLoading}
               >
@@ -312,428 +352,604 @@ export default function MatchCentre({
           </div>
         </div>
 
-        <h2 className="match-title">{match.title}</h2>
+        <div className="hero-match-grid">
+          <div className="teams-score-block">
+            <h2 className="hero-match-title">{match.title}</h2>
 
-        {ci && (
-          <div className="score-main">
-            <div>
-              <div className="score-team">
-                {ci.battingTeam} · Innings {ci.inningsNumber}
-              </div>
-              <div className="score-big">
-                {ci.runs}/{ci.wickets}
-                <span className="score-overs"> ({ci.overs} ov)</span>
-              </div>
-            </div>
-
-            <div className="score-metrics">
-              <div>
-                <span className="metric-label">RR</span>
-                <span className="metric-value">{ci.runRate}</span>
-              </div>
-              {match.target != null && (
-                <div>
-                  <span className="metric-label">Target</span>
-                  <span className="metric-value">{match.target}</span>
-                </div>
-              )}
-              {match.requiredRunRate != null && (
-                <div>
-                  <span className="metric-label">RRR</span>
-                  <span className="metric-value">{match.requiredRunRate}</span>
-                </div>
-              )}
-            </div>
-          </div>
-        )}
-
-        {match.lastCompletedCycleResult && (
-          <p className="last-result">
-            Previous cycle result: <strong>{match.lastCompletedCycleResult}</strong>
-          </p>
-        )}
-
-        <div className="recent-strip" aria-label="Recent deliveries">
-          {balls.slice(0, 12).map((b) => {
-            const badge = formatBallBadge(b);
-            return (
-              <span
-                key={b.seq}
-                className={`ball-pill ${badge.cls}`}
-                title={`Seq #${b.seq} (${b.over}.${b.ballInOver})`}
+            <div className="team-rows">
+              <div
+                className={`team-row ${
+                  ci?.battingTeam === match.teamAShort ? 'is-batting' : ''
+                }`}
               >
-                {badge.label}
-              </span>
-            );
-          })}
-          {balls.length === 0 && (
-            <span className="card-subtitle">Waiting for first delivery...</span>
-          )}
-        </div>
-      </section>
-
-      <nav className="centre-tabs" aria-label="Match centre sections">
-        {[
-          { id: 'feed', label: 'Ball-by-Ball' },
-          { id: 'scorecard', label: 'Scorecard' },
-          { id: 'predict', label: 'Predict & Board' },
-          { id: 'chat', label: 'Fan Chat' },
-          { id: 'ask', label: 'Ask AI' },
-        ].map((t) => (
-          <button
-            key={t.id}
-            type="button"
-            className={`centre-tab ${activeTab === t.id ? 'active' : ''}`}
-            onClick={() => setActiveTab(t.id)}
-          >
-            {t.label}
-          </button>
-        ))}
-      </nav>
-
-      {activeTab === 'feed' && (
-        <section className="card" aria-label="Ball-by-ball commentary feed">
-          <h3 className="section-title">Ball-by-Ball &amp; AI Commentary</h3>
-          <div className="feed-list">
-            {balls.map((b) => {
-              const badge = formatBallBadge(b);
-              return (
-                <article key={b.seq} className="feed-item">
-                  <span className={`ball-pill ${badge.cls}`}>{badge.label}</span>
-                  <div className="feed-body">
-                    <div className="feed-meta">
-                      <strong>
-                        Over {b.over - 1}.{b.ballInOver}
-                      </strong>
-                      <span>
-                        {b.bowler?.name} to {b.batsman?.name}
-                      </span>
-                      <span className="seq-tag">seq #{b.seq}</span>
-                    </div>
-                    <p className="feed-commentary">
-                      {b.commentary || 'Generating commentary...'}
-                    </p>
-                    {b.commentarySource && (
-                      <span className="source-tag">
-                        {b.commentarySource === 'ai'
-                          ? 'AI Commentary'
-                          : 'Factual Fallback'}
-                      </span>
-                    )}
-                  </div>
-                </article>
-              );
-            })}
-            {balls.length === 0 && (
-              <p className="card-subtitle">No deliveries recorded yet.</p>
-            )}
-          </div>
-        </section>
-      )}
-
-      {activeTab === 'scorecard' && (
-        <section className="card" aria-label="Current innings scorecard">
-          <h3 className="section-title">Batting</h3>
-          <div className="table-wrap">
-            <table className="stats-table">
-              <thead>
-                <tr>
-                  <th>Batter</th>
-                  <th>R</th>
-                  <th>B</th>
-                  <th>4s</th>
-                  <th>6s</th>
-                  <th>SR</th>
-                </tr>
-              </thead>
-              <tbody>
-                {match.batting.map((b) => (
-                  <tr key={b.playerId}>
-                    <td>
-                      {b.name} {b.isOut ? `(${b.wicketType || 'out'})` : '*'}
-                    </td>
-                    <td>{b.runs}</td>
-                    <td>{b.ballsFaced}</td>
-                    <td>{b.fours}</td>
-                    <td>{b.sixes}</td>
-                    <td>{b.strikeRate}</td>
-                  </tr>
-                ))}
-                {match.batting.length === 0 && (
-                  <tr>
-                    <td colSpan="6" className="card-subtitle">
-                      No batting stats yet.
-                    </td>
-                  </tr>
-                )}
-              </tbody>
-            </table>
-          </div>
-
-          <h3 className="section-title" style={{ marginTop: '1.25rem' }}>
-            Bowling
-          </h3>
-          <div className="table-wrap">
-            <table className="stats-table">
-              <thead>
-                <tr>
-                  <th>Bowler</th>
-                  <th>O</th>
-                  <th>R</th>
-                  <th>W</th>
-                  <th>Econ</th>
-                </tr>
-              </thead>
-              <tbody>
-                {match.bowling.map((bw) => (
-                  <tr key={bw.playerId}>
-                    <td>{bw.name}</td>
-                    <td>{bw.overs}</td>
-                    <td>{bw.runsConceded}</td>
-                    <td>{bw.wickets}</td>
-                    <td>{bw.economy}</td>
-                  </tr>
-                ))}
-                {match.bowling.length === 0 && (
-                  <tr>
-                    <td colSpan="5" className="card-subtitle">
-                      No bowling stats yet.
-                    </td>
-                  </tr>
-                )}
-              </tbody>
-            </table>
-          </div>
-        </section>
-      )}
-
-      {activeTab === 'predict' && (
-        <div className="two-col">
-          <section className="card" aria-label="Over predictions">
-            <h3 className="section-title">Predict Next Over Runs</h3>
-            <p className="card-subtitle">
-              10 pts for exact bucket · 3 pts for adjacent bucket. Locks on the
-              first ball of the over.
-            </p>
-            <form
-              className="stack-sm"
-              onSubmit={handlePredictionSubmit}
-              style={{ marginTop: '0.9rem' }}
-            >
-              <label className="form-label" htmlFor="pred-over">
-                Over (Innings {match.currentInningsNumber}, suggested{' '}
-                {nextAvailableOver})
-              </label>
-              <input
-                id="pred-over"
-                type="number"
-                min={1}
-                max={match.oversPerInnings}
-                className="form-input"
-                value={predOver}
-                onChange={(e) => setPredOver(e.target.value)}
-              />
-
-              <div className="bucket-row" role="group" aria-label="Runs bucket">
-                {['0-5', '6-10', '11+'].map((b) => (
-                  <button
-                    key={b}
-                    type="button"
-                    className={`bucket-btn ${predBucket === b ? 'active' : ''}`}
-                    onClick={() => setPredBucket(b)}
-                  >
-                    {b} runs
-                  </button>
-                ))}
-              </div>
-
-              {predStatus.text && (
-                <div
-                  className={`alert ${
-                    predStatus.type === 'error' ? 'alert-error' : 'alert-success'
-                  }`}
-                >
-                  {predStatus.text}
-                </div>
-              )}
-
-              <button
-                type="submit"
-                className="primary-button"
-                disabled={predSubmitting}
-              >
-                {isAuthenticated
-                  ? predSubmitting
-                    ? 'Submitting...'
-                    : 'Lock In Prediction'
-                  : 'Log In to Predict'}
-              </button>
-            </form>
-
-            {myPredictions.length > 0 && (
-              <div style={{ marginTop: '1rem' }}>
-                <h4 className="mini-title">My Predictions</h4>
-                <ul className="simple-list">
-                  {myPredictions.slice(0, 6).map((p) => (
-                    <li key={p.id}>
-                      Innings {p.innings}, Over {p.over}: <strong>{p.bucket}</strong>{' '}
-                      {p.isSettled
-                        ? `→ Actual ${p.actualBucket} (+${p.pointsAwarded} pts)`
-                        : '(Pending)'}
-                    </li>
-                  ))}
-                </ul>
-              </div>
-            )}
-          </section>
-
-          <section className="card" aria-label="Live leaderboard">
-            <h3 className="section-title">Live Leaderboard</h3>
-            <div className="table-wrap">
-              <table className="stats-table">
-                <thead>
-                  <tr>
-                    <th>#</th>
-                    <th>Fan</th>
-                    <th>Pts</th>
-                    <th>Exact</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {leaderboard.map((row) => (
-                    <tr key={row.userId}>
-                      <td>{row.rank}</td>
-                      <td>{row.name}</td>
-                      <td>
-                        <strong>{row.points}</strong>
-                      </td>
-                      <td>{row.exactMatches}</td>
-                    </tr>
-                  ))}
-                  {leaderboard.length === 0 && (
-                    <tr>
-                      <td colSpan="4" className="card-subtitle">
-                        No settled predictions yet.
-                      </td>
-                    </tr>
+                <div className="team-identity">
+                  <span className="team-code-badge team-a">
+                    {match.teamAShort}
+                  </span>
+                  <span className="team-name">{match.teamA}</span>
+                  {ci?.battingTeam === match.teamAShort && (
+                    <span className="bat-indicator" title="Currently batting">
+                      BAT
+                    </span>
                   )}
-                </tbody>
-              </table>
-            </div>
-          </section>
-        </div>
-      )}
-
-      {activeTab === 'chat' && (
-        <section className="card" aria-label="Real-time fan chat">
-          <h3 className="section-title">Fan Chat (Moderated · 5 msgs / 10s)</h3>
-          <div className="chat-box" role="log" aria-live="polite">
-            {chatMessages.map((m) => (
-              <div key={m.id} className="chat-msg">
-                <div className="chat-meta">
-                  <strong>{m.user?.name || 'Fan'}</strong>
-                  <span>{new Date(m.createdAt).toLocaleTimeString()}</span>
                 </div>
-                <p className="chat-text">{m.text}</p>
+                <div className="team-score tabular">
+                  {inn1 && inn1.battingTeam === match.teamAShort ? (
+                    <>
+                      <strong>
+                        {inn1.runs}/{inn1.wickets}
+                      </strong>
+                      <span className="team-overs"> ({inn1.overs})</span>
+                    </>
+                  ) : (
+                    <span className="yet-to-bat">Yet to bat</span>
+                  )}
+                </div>
               </div>
-            ))}
-            {chatMessages.length === 0 && (
-              <p className="card-subtitle">
-                No messages yet. Start the match conversation!
+
+              <div
+                className={`team-row ${
+                  ci?.battingTeam === match.teamBShort ? 'is-batting' : ''
+                }`}
+              >
+                <div className="team-identity">
+                  <span className="team-code-badge team-b">
+                    {match.teamBShort}
+                  </span>
+                  <span className="team-name">{match.teamB}</span>
+                  {ci?.battingTeam === match.teamBShort && (
+                    <span className="bat-indicator" title="Currently batting">
+                      BAT
+                    </span>
+                  )}
+                </div>
+                <div className="team-score tabular">
+                  {inn2 && inn2.battingTeam === match.teamBShort ? (
+                    <>
+                      <strong>
+                        {inn2.runs}/{inn2.wickets}
+                      </strong>
+                      <span className="team-overs"> ({inn2.overs})</span>
+                    </>
+                  ) : (
+                    <span className="yet-to-bat">Yet to bat</span>
+                  )}
+                </div>
+              </div>
+            </div>
+
+            {runsNeeded != null && (
+              <p className="chase-line">
+                {ci?.battingTeam} need <strong>{runsNeeded}</strong> more runs to
+                win (Target <strong>{match.target}</strong>)
+              </p>
+            )}
+            {match.lastCompletedCycleResult && (
+              <p className="prev-result-line">
+                Last completed match:{' '}
+                <strong>{match.lastCompletedCycleResult}</strong>
               </p>
             )}
           </div>
 
-          {chatStatus.text && (
-            <div className="alert alert-error" role="alert" style={{ marginTop: '0.75rem' }}>
-              {chatStatus.text}
+          {ci && (
+            <div className="kpi-grid">
+              <div className="kpi-box">
+                <span className="kpi-label">Run Rate</span>
+                <span className="kpi-value tabular">{ci.runRate}</span>
+              </div>
+              <div className="kpi-box">
+                <span className="kpi-label">Overs</span>
+                <span className="kpi-value tabular">{ci.overs}</span>
+              </div>
+              <div className="kpi-box">
+                <span className="kpi-label">Target</span>
+                <span className="kpi-value tabular">
+                  {match.target != null ? match.target : '—'}
+                </span>
+              </div>
+              <div className="kpi-box">
+                <span className="kpi-label">Req. RR</span>
+                <span className="kpi-value tabular">
+                  {match.requiredRunRate != null ? match.requiredRunRate : '—'}
+                </span>
+              </div>
             </div>
           )}
+        </div>
 
-          <form className="chat-form" onSubmit={handleChatSubmit}>
-            <input
-              type="text"
-              className="form-input"
-              placeholder={
-                isAuthenticated
-                  ? 'Type a message...'
-                  : 'Log in to join the fan chat'
-              }
-              maxLength={500}
-              value={chatInput}
-              onChange={(e) => setChatInput(e.target.value)}
-              disabled={chatSending}
-            />
-            <button
-              type="submit"
-              className="primary-button"
-              disabled={chatSending}
-            >
-              {isAuthenticated ? (chatSending ? 'Sending...' : 'Send') : 'Log In'}
-            </button>
-          </form>
-        </section>
-      )}
+        <div className="recent-bar" aria-label="Recent deliveries">
+          <span className="recent-label">Recent</span>
+          <div className="recent-pills">
+            {balls.slice(0, 12).map((b) => {
+              const badge = formatBallBadge(b);
+              return (
+                <span
+                  key={b.seq}
+                  className={`ball-pill ${badge.cls}`}
+                  title={`Seq #${b.seq} · Over ${b.over - 1}.${b.ballInOver}`}
+                >
+                  {badge.label}
+                </span>
+              );
+            })}
+            {balls.length === 0 && (
+              <span className="empty-inline">Waiting for first delivery...</span>
+            )}
+          </div>
+        </div>
+      </section>
 
-      {activeTab === 'ask' && (
-        <section className="card" aria-label="Ask the Match AI assistant">
-          <h3 className="section-title">Ask the Match</h3>
-          <p className="card-subtitle">
-            Grounded strictly in PostgreSQL match data. Unsupported questions
-            (like weather or toss) are refused.
-          </p>
-
-          <div className="quick-questions">
+      {/* Main Two-Column Match Workspace */}
+      <div className="workspace-grid">
+        {/* LEFT: Commentary / Scorecard / Ask the Match */}
+        <div className="workspace-main">
+          <div className="segment-tabs" role="tablist" aria-label="Match views">
             {[
-              'Who is the top scorer?',
-              'Who is the top bowler?',
-              'What is the current score and run rate?',
-              'What was the weather?',
-            ].map((q) => (
+              { id: 'commentary', label: 'Ball-by-Ball' },
+              { id: 'scorecard', label: 'Scorecard' },
+              { id: 'ask', label: 'Ask the Match' },
+            ].map((t) => (
               <button
-                key={q}
+                key={t.id}
                 type="button"
-                className="secondary-button"
-                onClick={() => setQuestion(q)}
+                role="tab"
+                aria-selected={mainTab === t.id}
+                className={`segment-tab ${mainTab === t.id ? 'active' : ''}`}
+                onClick={() => setMainTab(t.id)}
               >
-                {q}
+                {t.label}
               </button>
             ))}
           </div>
 
-          <form className="chat-form" onSubmit={handleAskSubmit}>
-            <input
-              type="text"
-              className="form-input"
-              placeholder="Ask about score, top scorer, wickets, target..."
-              maxLength={300}
-              value={question}
-              onChange={(e) => setQuestion(e.target.value)}
-              disabled={askLoading}
-            />
+          {mainTab === 'commentary' && (
+            <section className="card panel-card" aria-label="Ball-by-ball commentary">
+              <div className="panel-head">
+                <h3 className="panel-title">Live Commentary</h3>
+                <span className="panel-meta tabular">{balls.length} recent balls</span>
+              </div>
+
+              <div className="commentary-list">
+                {balls.map((b) => {
+                  const badge = formatBallBadge(b);
+                  return (
+                    <article key={b.seq} className="comm-item">
+                      <div className="comm-left">
+                        <span className="comm-over tabular">
+                          {b.over - 1}.{b.ballInOver}
+                        </span>
+                        <span className={`ball-pill ${badge.cls}`}>
+                          {badge.label}
+                        </span>
+                      </div>
+                      <div className="comm-body">
+                        <div className="comm-header">
+                          <span className="comm-matchup">
+                            <strong>{b.bowler?.name}</strong> to{' '}
+                            <strong>{b.batsman?.name}</strong>
+                          </span>
+                          <span className="comm-seq tabular">#{b.seq}</span>
+                        </div>
+                        <p className="comm-text">
+                          {b.commentary || 'Generating commentary...'}
+                        </p>
+                        {b.commentarySource && (
+                          <span
+                            className={`comm-source ${
+                              b.commentarySource === 'ai' ? 'is-ai' : ''
+                            }`}
+                          >
+                            {b.commentarySource === 'ai'
+                              ? 'AI Commentary'
+                              : 'Factual Summary'}
+                          </span>
+                        )}
+                      </div>
+                    </article>
+                  );
+                })}
+                {balls.length === 0 && (
+                  <div className="empty-state">
+                    <p>No deliveries recorded yet in this match cycle.</p>
+                  </div>
+                )}
+              </div>
+            </section>
+          )}
+
+          {mainTab === 'scorecard' && (
+            <section className="card panel-card" aria-label="Current innings scorecard">
+              <div className="panel-head">
+                <h3 className="panel-title">
+                  {ci?.battingTeam || match.teamAShort} Batting
+                </h3>
+                <span className="panel-meta tabular">
+                  {ci ? `${ci.runs}/${ci.wickets} (${ci.overs})` : ''}
+                </span>
+              </div>
+
+              <div className="table-wrap">
+                <table className="pro-table">
+                  <thead>
+                    <tr>
+                      <th>Batter</th>
+                      <th className="num">R</th>
+                      <th className="num">B</th>
+                      <th className="num">4s</th>
+                      <th className="num">6s</th>
+                      <th className="num">SR</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {match.batting.map((b) => (
+                      <tr key={b.playerId}>
+                        <td>
+                          <div className="player-name">{b.name}</div>
+                          <div className="player-sub">
+                            {b.isOut ? b.wicketType || 'Out' : 'Not out'}
+                          </div>
+                        </td>
+                        <td className="num strong tabular">{b.runs}</td>
+                        <td className="num tabular">{b.ballsFaced}</td>
+                        <td className="num tabular">{b.fours}</td>
+                        <td className="num tabular">{b.sixes}</td>
+                        <td className="num tabular">{b.strikeRate}</td>
+                      </tr>
+                    ))}
+                    {match.batting.length === 0 && (
+                      <tr>
+                        <td colSpan="6" className="empty-cell">
+                          No batting stats recorded yet.
+                        </td>
+                      </tr>
+                    )}
+                  </tbody>
+                </table>
+              </div>
+
+              <div className="panel-head" style={{ marginTop: '1.5rem' }}>
+                <h3 className="panel-title">
+                  {ci?.bowlingTeam || match.teamBShort} Bowling
+                </h3>
+              </div>
+
+              <div className="table-wrap">
+                <table className="pro-table">
+                  <thead>
+                    <tr>
+                      <th>Bowler</th>
+                      <th className="num">O</th>
+                      <th className="num">R</th>
+                      <th className="num">W</th>
+                      <th className="num">Econ</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {match.bowling.map((bw) => (
+                      <tr key={bw.playerId}>
+                        <td className="player-name">{bw.name}</td>
+                        <td className="num tabular">{bw.overs}</td>
+                        <td className="num tabular">{bw.runsConceded}</td>
+                        <td className="num strong tabular">{bw.wickets}</td>
+                        <td className="num tabular">{bw.economy}</td>
+                      </tr>
+                    ))}
+                    {match.bowling.length === 0 && (
+                      <tr>
+                        <td colSpan="5" className="empty-cell">
+                          No bowling stats recorded yet.
+                        </td>
+                      </tr>
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            </section>
+          )}
+
+          {mainTab === 'ask' && (
+            <section className="card panel-card" aria-label="Ask the Match AI">
+              <div className="panel-head">
+                <h3 className="panel-title">Ask the Match</h3>
+                <span className="panel-meta">Grounded in PostgreSQL</span>
+              </div>
+              <p className="panel-desc">
+                Ask about current score, run rate, top scorer, top bowler,
+                target, or recent deliveries. Questions outside stored match
+                data (weather, toss, future predictions) are refused.
+              </p>
+
+              <div className="prompt-chips">
+                {[
+                  'Who is the top scorer?',
+                  'Who is the top bowler?',
+                  'What is the current score and run rate?',
+                  'What was the weather?',
+                ].map((q) => (
+                  <button
+                    key={q}
+                    type="button"
+                    className="prompt-chip"
+                    onClick={() => handleAskSubmit(null, q)}
+                    disabled={askLoading}
+                  >
+                    {q}
+                  </button>
+                ))}
+              </div>
+
+              <form className="inline-form" onSubmit={handleAskSubmit}>
+                <input
+                  type="text"
+                  className="form-input"
+                  placeholder="Ask a question about the match..."
+                  maxLength={300}
+                  value={question}
+                  onChange={(e) => setQuestion(e.target.value)}
+                  disabled={askLoading}
+                />
+                <button
+                  type="submit"
+                  className="primary-button"
+                  disabled={askLoading || !question.trim()}
+                >
+                  {askLoading ? 'Asking...' : 'Ask'}
+                </button>
+              </form>
+
+              {askError && (
+                <div className="alert alert-error" role="alert">
+                  {askError}
+                </div>
+              )}
+
+              <div className="qa-history">
+                {askHistory.map((item) => (
+                  <div key={item.id} className="qa-item">
+                    <div className="qa-q">{item.q}</div>
+                    <div className="qa-a">
+                      <p>{item.a}</p>
+                      <span className="comm-source">
+                        Source: {item.source}
+                      </span>
+                    </div>
+                  </div>
+                ))}
+                {askHistory.length === 0 && (
+                  <div className="empty-state">
+                    <p>Try one of the quick questions above to get started.</p>
+                  </div>
+                )}
+              </div>
+            </section>
+          )}
+        </div>
+
+        {/* RIGHT SIDEBAR: Predictions, Leaderboard & Live Fan Chat */}
+        <aside className="workspace-side" aria-label="Fan engagement">
+          <div className="mobile-side-tabs">
             <button
-              type="submit"
-              className="primary-button"
-              disabled={askLoading}
+              type="button"
+              className={`segment-tab ${sideTab === 'predict' ? 'active' : ''}`}
+              onClick={() => setSideTab('predict')}
             >
-              {askLoading ? 'Thinking...' : 'Ask'}
+              Predict &amp; Board
             </button>
-          </form>
+            <button
+              type="button"
+              className={`segment-tab ${sideTab === 'chat' ? 'active' : ''}`}
+              onClick={() => setSideTab('chat')}
+            >
+              Fan Chat
+            </button>
+          </div>
 
-          {askError && (
-            <div className="alert alert-error" role="alert" style={{ marginTop: '0.75rem' }}>
-              {askError}
-            </div>
-          )}
+          <div className={`side-group ${sideTab === 'predict' ? 'show' : ''}`}>
+            {/* Predictions Card */}
+            <section className="card panel-card" aria-label="Over predictions">
+              <div className="panel-head">
+                <h3 className="panel-title">Over Prediction</h3>
+                <span className="points-hint">+10 exact · +3 near</span>
+              </div>
 
-          {askAnswer && (
-            <div className="answer-box" role="status">
-              <p>{askAnswer.answer}</p>
-              <span className="source-tag">Source: {askAnswer.source}</span>
-            </div>
-          )}
-        </section>
-      )}
+              <form className="pred-form" onSubmit={handlePredictionSubmit}>
+                <div className="pred-row">
+                  <label className="form-label" htmlFor="pred-over">
+                    Target Over (Inn {match.currentInningsNumber})
+                  </label>
+                  <input
+                    id="pred-over"
+                    type="number"
+                    min={1}
+                    max={match.oversPerInnings}
+                    className="form-input over-input tabular"
+                    value={predOver}
+                    onChange={(e) => setPredOver(e.target.value)}
+                  />
+                </div>
+                <p className="field-hint">
+                  Next unlocked over: <strong>Over {nextAvailableOver}</strong>{' '}
+                  (locks on first ball)
+                </p>
+
+                <div className="bucket-grid" role="group" aria-label="Runs bucket">
+                  {['0-5', '6-10', '11+'].map((b) => (
+                    <button
+                      key={b}
+                      type="button"
+                      className={`bucket-btn ${predBucket === b ? 'active' : ''}`}
+                      onClick={() => setPredBucket(b)}
+                    >
+                      <span className="bucket-range">{b}</span>
+                      <span className="bucket-sub">runs</span>
+                    </button>
+                  ))}
+                </div>
+
+                {predStatus.text && (
+                  <div
+                    className={`alert ${
+                      predStatus.type === 'error'
+                        ? 'alert-error'
+                        : 'alert-success'
+                    }`}
+                  >
+                    {predStatus.text}
+                  </div>
+                )}
+
+                <button
+                  type="submit"
+                  className="primary-button full-width"
+                  disabled={predSubmitting}
+                >
+                  {isAuthenticated
+                    ? predSubmitting
+                      ? 'Locking in...'
+                      : 'Lock In Prediction'
+                    : 'Log In to Predict'}
+                </button>
+              </form>
+
+              {myPredictions.length > 0 && (
+                <div className="my-preds">
+                  <h4 className="mini-heading">My Picks</h4>
+                  <div className="pred-chips">
+                    {myPredictions.slice(0, 4).map((p) => (
+                      <div key={p.id} className="pred-chip">
+                        <span>
+                          Inn {p.innings} · Ov {p.over}: <strong>{p.bucket}</strong>
+                        </span>
+                        <span
+                          className={`pred-result ${
+                            p.isSettled
+                              ? p.pointsAwarded === 10
+                                ? 'won'
+                                : p.pointsAwarded === 3
+                                  ? 'near'
+                                  : 'miss'
+                              : 'pending'
+                          }`}
+                        >
+                          {p.isSettled ? `+${p.pointsAwarded}` : 'Pending'}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </section>
+
+            {/* Leaderboard Card */}
+            <section className="card panel-card" aria-label="Live leaderboard">
+              <div className="panel-head">
+                <h3 className="panel-title">Leaderboard</h3>
+                <span className="panel-meta">Live</span>
+              </div>
+
+              <div className="lb-list">
+                {leaderboard.map((row) => (
+                  <div key={row.userId} className="lb-row">
+                    <span className={`lb-rank rank-${row.rank}`}>
+                      {row.rank}
+                    </span>
+                    <div className="lb-user">
+                      <span className="lb-name">{row.name}</span>
+                      <span className="lb-sub">
+                        {row.exactMatches} exact · {row.predictionsCount} played
+                      </span>
+                    </div>
+                    <span className="lb-pts tabular">{row.points} pts</span>
+                  </div>
+                ))}
+                {leaderboard.length === 0 && (
+                  <div className="empty-state compact">
+                    <p>Leaderboard updates when overs finish.</p>
+                  </div>
+                )}
+              </div>
+            </section>
+          </div>
+
+          {/* Live Fan Chat */}
+          <div className={`side-group ${sideTab === 'chat' ? 'show' : ''}`}>
+            <section className="card panel-card chat-card" aria-label="Fan chat">
+              <div className="panel-head">
+                <h3 className="panel-title">Fan Chat</h3>
+                <span className="panel-meta">Moderated · 5/10s</span>
+              </div>
+
+              <div className="chat-stream" role="log" aria-live="polite">
+                {chatMessages.map((m) => {
+                  const isMine = user?.id && m.user?.id === user.id;
+                  return (
+                    <div
+                      key={m.id}
+                      className={`chat-bubble-row ${isMine ? 'mine' : ''}`}
+                    >
+                      {!isMine && (
+                        <span className="avatar" aria-hidden="true">
+                          {getInitials(m.user?.name)}
+                        </span>
+                      )}
+                      <div className={`chat-bubble ${isMine ? 'mine' : ''}`}>
+                        <div className="chat-bubble-head">
+                          <strong>{isMine ? 'You' : m.user?.name || 'Fan'}</strong>
+                          <span>
+                            {new Date(m.createdAt).toLocaleTimeString([], {
+                              hour: '2-digit',
+                              minute: '2-digit',
+                            })}
+                          </span>
+                        </div>
+                        <p className="chat-bubble-text">{m.text}</p>
+                      </div>
+                    </div>
+                  );
+                })}
+                {chatMessages.length === 0 && (
+                  <div className="empty-state compact">
+                    <p>No messages yet. Say hello to other fans!</p>
+                  </div>
+                )}
+                <div ref={chatEndRef} />
+              </div>
+
+              {chatStatus.text && (
+                <div
+                  className="alert alert-error"
+                  role="alert"
+                  style={{ marginTop: '0.6rem' }}
+                >
+                  {chatStatus.text}
+                </div>
+              )}
+
+              <form className="chat-compose" onSubmit={handleChatSubmit}>
+                <input
+                  type="text"
+                  className="form-input"
+                  placeholder={
+                    isAuthenticated ? 'Share a reaction...' : 'Log in to chat'
+                  }
+                  maxLength={500}
+                  value={chatInput}
+                  onChange={(e) => setChatInput(e.target.value)}
+                  disabled={chatSending}
+                />
+                <button
+                  type="submit"
+                  className="primary-button"
+                  disabled={chatSending}
+                >
+                  {isAuthenticated ? (chatSending ? '...' : 'Send') : 'Log In'}
+                </button>
+              </form>
+            </section>
+          </div>
+        </aside>
+      </div>
     </div>
   );
 }
