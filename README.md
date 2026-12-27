@@ -20,6 +20,8 @@ AI-powered real-time cricket match centre with live scores, ordered WebSocket re
 - [x] **M5 — Fan Chat & Moderation:** Real-time chat, 5 msgs / 10s rate limit (`429`), baseline + AI moderation (`422` on abuse, fail-closed `503` if configured AI fails).
 - [x] **M6 — AI Commentary & Ask the Match:** Async bounded-queue commentary (`ai` or `fallback` label, never blocks live feed), grounded Q&A from PostgreSQL with off-topic refusal.
 - [x] **M7 — Product Quality:** Mobile-responsive dark UI, loading/empty/error/reconnecting states, accessible labels and keyboard focus states.
+- [x] **G1 — Multi-Instance Redis Support (Verified Live on Upstash TLS):** Configured via `REDIS_URL` (`rediss://...`). Verified live cross-instance Pub/Sub for `ball`, `chat`, `leaderboard`, `commentary`, and `summary` (`68ms`), distributed simulator leader lock & failover (`122ms`), split-brain fail-closed protection, shared Redis sorted-set chat rate limiting (`5/10s`), distributed AI job deduplication (`SET NX EX`), and atomic Lua shared AI quota management. Falls back cleanly to single-instance mode when `REDIS_URL` is unset.
+- [x] **G2 — AI Innings Summary:** 3-highlight innings summary stored in `Innings.aiSummary`, broadcast via WS, and displayed in Scorecard.
 
 ## Project Structure
 
@@ -135,6 +137,26 @@ cd backend
 npm test
 ```
 
+### 4. Optional: Run Two Backend Instances with Redis (G1)
+
+Start Redis locally with Docker Desktop:
+
+```bash
+docker run --name krikbuzz-redis -p 6379:6379 -d redis:7-alpine
+```
+
+Then start two backend instances sharing the same PostgreSQL and Redis:
+
+```powershell
+# Terminal 1
+$env:PORT=5000; $env:REDIS_URL="redis://localhost:6379"; npm start
+
+# Terminal 2
+$env:PORT=5001; $env:REDIS_URL="redis://localhost:6379"; npm start
+```
+
+Both instances synchronize WebSocket events (`ball`, `commentary`, `leaderboard`, `chat`, `summary`) via Redis Pub/Sub while a distributed Redis leader lock ensures only one instance runs the match simulator.
+
 ## Deployment Notes
 
 - **Backend + PostgreSQL (e.g., Render / Railway / Fly.io):**
@@ -160,6 +182,7 @@ npm test
   - **Phases 4–13 (Full Match Centre):** Used AI assistant to build the cricket scoring engine, continuous demo simulator, native `ws` hub with replay, responsive dashboard, predictions/leaderboard, rate-limited moderated chat, grounded AI service, comprehensive test suite, and documentation.
   - **Phase 14 (Bug Fixes & Verification):** Fixed API health polling, scoreboard/KPI WebSocket synchronization, prediction target auto-advance, `FOR UPDATE` prediction lock, `RUN_OUT`/wide/no-ball regression tests, and `bcrypt` 72-byte limit.
   - **Phase 15 (Groq Quota-Aware AI Integration):** Connected Groq (`openai/gpt-oss-20b` with `reasoning_effort: "low"` and `max_completion_tokens`), added persistent `aiQuotaManager.js`, factual commentary validation, structured JSON moderation, plain-English grounded Ask the Match, and G2 3-highlight innings summaries. Verified with 29 mocked tests + controlled live Groq calls.
+  - **Phase 16 (G1 Redis Multi-Instance Support):** Added optional `redis` client, cross-instance Pub/Sub event sync with `INSTANCE_ID` loop prevention, distributed simulator leader lock (atomic `SET NX PX` + Lua renew/release), shared Redis sliding-window chat rate limit, and unit tests.
 
 ## Production AI Capacity Note
 

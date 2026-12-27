@@ -21,6 +21,10 @@ beforeEach(() => {
   globalThis.fetch = originalFetch;
   configureQuotaForTests({ persist: false });
   resetQuotaState();
+  delete process.env.REDIS_URL;
+  delete process.env.AI_BUDGET_COMMENTARY;
+  delete process.env.AI_BUDGET_ASK;
+  delete process.env.AI_BUDGET_RESERVE;
   process.env.AI_PROVIDER = 'groq';
   process.env.GROQ_API_KEY = 'mock-key-for-unit-tests';
   process.env.AI_MODEL = 'openai/gpt-oss-20b';

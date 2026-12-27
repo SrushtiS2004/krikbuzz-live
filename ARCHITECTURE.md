@@ -77,6 +77,16 @@ The schema is defined in [backend/prisma/schema.prisma](file:///d:/Acciojob/krik
 - **AI Moderation:** Runs after `5/10s` rate limiting and baseline regex abuse filter; calls Groq for structured `{"decision":"ALLOW"|"BLOCK","reason":"..."}` JSON and fails closed (`503`) if unavailable or malformed.
 - **Innings Summary (G2):** Generates 3 factual highlights asynchronously when an innings ends, stores them in `Innings.aiSummary`, prevents duplicate generation, and broadcasts via WebSocket.
 
+## Multi-Instance Scaling (G1 — Redis Pub/Sub & Distributed Locking)
+- **Redis Client (`backend/src/db/redis.js`):** Configured via `REDIS_URL`. Uses separate `cmdClient`, `pubClient`, and `subClient`. When `REDIS_URL` is unset or Redis is unavailable, the backend gracefully runs in single-instance mode without crashing.
+- **Distributed WebSocket Fan-Out (`backend/src/events/matchEvents.js`):** Every instance gets a unique `INSTANCE_ID`. Events (`ball`, `commentary`, `leaderboard`, `chat`, `summary`) emit locally immediately and publish to Redis channel `krikbuzz:match-events`. Incoming messages matching the local `INSTANCE_ID` are ignored to prevent duplicates and infinite Pub/Sub loops.
+- **Durable Replay Remains on PostgreSQL:** Redis Pub/Sub is ephemeral fan-out only; ordered reconnect/replay (`GET /api/matches/:id/balls?since=<seq>` and `WS /ws?matchId=...&since=...`) always reads from PostgreSQL.
+- **Distributed Simulator Leader Lock (`backend/src/services/simulator.js`):** Uses atomic `SET krikbuzz:sim-lock:<matchId> <ownerToken> NX PX <ttlMs>` plus Lua compare-and-expire renewal and compare-and-delete release. Only one backend instance simulates the match; if it crashes, the TTL expires and another instance automatically takes over.
+- **Shared AI Quota Manager (`backend/src/services/aiQuotaManager.js`):** When `REDIS_URL` is configured, uses an atomic Lua script (`RESERVE_QUOTA_LUA`) for shared daily/RPM/feature budgets and fails closed if Redis is temporarily unavailable. When `REDIS_URL` is unset, falls back to local `.ai-quota.json`.
+- **Distributed AI Job Deduplication (`backend/src/services/aiService.js`):** Claims commentary (`krikbuzz:ai-comm:<ball.id>`) and summary (`krikbuzz:ai-summary:<inningsId>`) jobs via atomic `SET ... NX EX` so multiple instances never duplicate the same LLM request.
+- **Split-Brain Protection:** When `REDIS_URL` is configured but temporarily unavailable, `simulator.js` **fails closed** instead of allowing multiple instances to simulate simultaneously.
+- **Upstash Command Budget Estimate (continuous 2.5s simulator, 1 leader + 1 standby):** ~2 leader lock checks + 2 publishes (`ball` + `commentary`) ≈ `4`–`5` cmds/tick ≈ `100` cmds/min ≈ `144,000` cmds/day (note: exceeds free-tier Upstash limits if left running 24/7 for a month at 2.5s intervals; slow `SIMULATOR_INTERVAL_MS` to `3000ms` or monitor Upstash dashboard quota).
+
 ## Scaling to 100,000 Concurrent Fans
 - **What breaks first:** A single Node.js process holding 100k WebSocket sockets will exhaust memory/file descriptors and CPU fan-out time; polling/replay bursts hitting PostgreSQL directly will saturate the Prisma connection pool.
 - **How to scale:**

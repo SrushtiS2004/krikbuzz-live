@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { getRedisClients, isRedisConfigured, isRedisReady } from '../db/redis.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const DEFAULT_STATE_PATH = path.resolve(__dirname, '../../.ai-quota.json');
@@ -236,6 +237,110 @@ export function configureQuotaForTests({ persist = false, filePath = null } = {}
   persistEnabled = persist;
   if (filePath) statePath = filePath;
   state = freshState();
+}
+
+const RESERVE_QUOTA_LUA = `
+  local dailyKey = KEYS[1]
+  local featKey = KEYS[2]
+  local reserveKey = KEYS[3]
+  local minReqKey = KEYS[4]
+  local cooldownKey = KEYS[5]
+  local rpdLimit = tonumber(ARGV[1])
+  local featBudget = tonumber(ARGV[2])
+  local reserveBudget = tonumber(ARGV[3])
+  local rpmLimit = tonumber(ARGV[4])
+  local isUserFacing = ARGV[5] == "1"
+
+  if redis.call("exists", cooldownKey) == 1 then
+    return {0, "cooldown"}
+  end
+  local daily = tonumber(redis.call("get", dailyKey) or "0")
+  if daily >= rpdLimit then
+    return {0, "daily_limit"}
+  end
+  local minReq = tonumber(redis.call("get", minReqKey) or "0")
+  if minReq >= rpmLimit then
+    return {0, "rpm_limit"}
+  end
+  local featUsed = tonumber(redis.call("get", featKey) or "0")
+  local usedReserve = 0
+  if featUsed >= featBudget then
+    if not isUserFacing then
+      return {0, "feature_budget"}
+    end
+    local reserveUsed = tonumber(redis.call("get", reserveKey) or "0")
+    if reserveUsed >= reserveBudget then
+      return {0, "reserve_budget"}
+    end
+    redis.call("incr", reserveKey)
+    redis.call("expire", reserveKey, 172800)
+    usedReserve = 1
+  else
+    redis.call("incr", featKey)
+    redis.call("expire", featKey, 172800)
+  end
+  redis.call("incr", dailyKey)
+  redis.call("expire", dailyKey, 172800)
+  redis.call("incr", minReqKey)
+  redis.call("expire", minReqKey, 65)
+  return {1, usedReserve == 1 and "reserve" or "feature"}
+`;
+
+export async function tryReserveQuotaAsync(feature, estimatedTokens = 300) {
+  if (!isRedisConfigured()) {
+    return tryReserveQuota(feature, estimatedTokens);
+  }
+  if (!isRedisReady()) {
+    return {
+      allowed: false,
+      reason: 'Redis configured but unavailable; failing closed to protect AI quota',
+    };
+  }
+
+  const limits = getLimits();
+  const budgets = readBudgets();
+  const day = getTodayKey();
+  const minuteBucket = Math.floor(Date.now() / 60_000);
+  const userFacing =
+    feature === 'ask' || feature === 'moderation' || feature === 'summary';
+
+  const { cmdClient } = getRedisClients();
+  try {
+    const res = await cmdClient.eval(RESERVE_QUOTA_LUA, {
+      keys: [
+        `krikbuzz:ai:rpd:${day}`,
+        `krikbuzz:ai:feat:${day}:${feature}`,
+        `krikbuzz:ai:feat:${day}:reserve`,
+        `krikbuzz:ai:rpm:${minuteBucket}`,
+        'krikbuzz:ai:cooldown',
+      ],
+      arguments: [
+        String(limits.rpd),
+        String(budgets[feature] ?? 0),
+        String(budgets.reserve ?? 0),
+        String(limits.rpm),
+        userFacing ? '1' : '0',
+      ],
+    });
+    const allowed = Number(res?.[0]) === 1;
+    return allowed
+      ? { allowed: true, reservationTokens: estimatedTokens, bucket: res?.[1] }
+      : { allowed: false, reason: `Shared AI quota blocked (${res?.[1]})` };
+  } catch (err) {
+    console.warn('Redis shared AI quota error (failing closed):', err.message);
+    return {
+      allowed: false,
+      reason: 'Shared AI quota check failed; failing closed',
+    };
+  }
+}
+
+export async function recordQuotaOutcomeAsync(params) {
+  recordQuotaOutcome(params);
+  if (isRedisReady() && params?.status === 429) {
+    const { cmdClient } = getRedisClients();
+    await cmdClient.set('krikbuzz:ai:cooldown', '1', { EX: 30 }).catch(() => {});
+  }
 }
 
 export function resetQuotaState() {

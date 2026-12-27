@@ -1,10 +1,11 @@
+import { getRedisClients, isRedisReady } from '../db/redis.js';
 import { prisma } from '../db/prisma.js';
 import { matchEvents } from '../events/matchEvents.js';
 import { computeInningsStats, formatOvers } from './cricketEngine.js';
 import { getMatchSummary } from './matchService.js';
 import {
-  recordQuotaOutcome,
-  tryReserveQuota,
+  recordQuotaOutcomeAsync,
+  tryReserveQuotaAsync,
 } from './aiQuotaManager.js';
 
 const AI_TIMEOUT_MS = Number(process.env.AI_TIMEOUT_MS) || 8000;
@@ -88,7 +89,7 @@ export async function callLlm({
     return { ok: false, reason: 'no_provider' };
   }
 
-  const reservation = tryReserveQuota(feature, estimatedTokens);
+  const reservation = await tryReserveQuotaAsync(feature, estimatedTokens);
   if (!reservation.allowed) {
     return { ok: false, reason: 'quota_exceeded', detail: reservation.reason };
   }
@@ -114,7 +115,7 @@ export async function callLlm({
       });
 
       if (!res.ok) {
-        recordQuotaOutcome({
+        await recordQuotaOutcomeAsync({
           estimatedTokens: reservation.reservationTokens,
           headers: res.headers,
           status: res.status,
@@ -179,7 +180,7 @@ export async function callLlm({
     });
 
     if (!res.ok) {
-      recordQuotaOutcome({
+      await recordQuotaOutcomeAsync({
         estimatedTokens: reservation.reservationTokens,
         headers: res.headers,
         status: res.status,
@@ -197,7 +198,7 @@ export async function callLlm({
     const finishReason = choice?.finish_reason;
     const totalTokens = data?.usage?.total_tokens ?? null;
 
-    recordQuotaOutcome({
+    await recordQuotaOutcomeAsync({
       estimatedTokens: reservation.reservationTokens,
       actualTokens: totalTokens,
       headers: res.headers,
@@ -220,7 +221,7 @@ export async function callLlm({
       usage: data?.usage || null,
     };
   } catch (err) {
-    recordQuotaOutcome({
+    await recordQuotaOutcomeAsync({
       estimatedTokens: reservation.reservationTokens,
       status: 500,
     });
@@ -332,8 +333,20 @@ export async function generateBallCommentaryNow({ matchId, ball, scoreboard, for
   return { commentary, source, llmMeta };
 }
 
+async function claimDistributedJob(key, ttlSeconds) {
+  if (!isRedisReady()) return true;
+  try {
+    const { cmdClient } = getRedisClients();
+    const res = await cmdClient.set(key, '1', { NX: true, EX: ttlSeconds });
+    return res === 'OK';
+  } catch {
+    return true;
+  }
+}
+
 async function processCommentaryJob({ matchId, ball, scoreboard }) {
   if (processedCommentaryBalls.has(ball.id)) return;
+  if (!(await claimDistributedJob(`krikbuzz:ai-comm:${ball.id}`, 3600))) return;
   processedCommentaryBalls.add(ball.id);
   if (processedCommentaryBalls.size > 1000) {
     const first = processedCommentaryBalls.values().next().value;
@@ -674,6 +687,9 @@ export function enqueueInningsSummary(inningsId) {
 
   setImmediate(async () => {
     try {
+      if (!(await claimDistributedJob(`krikbuzz:ai-summary:${inningsId}`, 86400))) {
+        return;
+      }
       const result = await generateInningsSummaryNow(inningsId);
       if (result?.matchId && result?.source !== 'cached') {
         matchEvents.publishSummary(result.matchId, {

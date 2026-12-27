@@ -14,7 +14,7 @@ import {
   getUserPredictionsForMatch,
   submitPrediction,
 } from '../services/predictionService.js';
-import { checkChatRateLimit } from '../utils/rateLimit.js';
+import { checkChatRateLimitAsync } from '../utils/rateLimit.js';
 
 const router = Router();
 
@@ -184,8 +184,8 @@ router.post('/:id/chat', authenticate, async (req, res, next) => {
         .json({ error: 'Chat message must be between 1 and 500 characters' });
     }
 
-    // Enforce rate limit (5 messages / 10 seconds per user) BEFORE calling AI moderation
-    if (!checkChatRateLimit(req.user.id)) {
+    // Enforce rate limit (5 messages / 10 seconds per user, shared via Redis when configured) BEFORE calling AI moderation
+    if (!(await checkChatRateLimitAsync(req.user.id))) {
       return res.status(429).json({
         error: 'Rate limit exceeded: maximum 5 messages per 10 seconds',
       });
