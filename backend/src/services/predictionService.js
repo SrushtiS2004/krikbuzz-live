@@ -53,13 +53,17 @@ export async function submitPrediction({ matchId, userId, inningsNumber, over, b
 
   try {
     return await prisma.$transaction(async (tx) => {
-      // Read match inside transaction to serialize with concurrent ball commits
-      const match = await tx.match.findUnique({ where: { id: matchId } });
-      if (!match) {
+      // Acquire row-level lock on Match to strictly serialize with concurrent ball commits
+      const lockedRows = await tx.$queryRaw`
+        SELECT id FROM "Match" WHERE id = ${matchId} FOR UPDATE
+      `;
+      if (!lockedRows || lockedRows.length === 0) {
         const err = new Error('Match not found');
         err.status = 404;
         throw err;
       }
+
+      const match = await tx.match.findUnique({ where: { id: matchId } });
 
       if (over > match.oversPerInnings) {
         const err = new Error(`Over must be between 1 and ${match.oversPerInnings}`);

@@ -12,7 +12,7 @@ import {
 
 const router = Router();
 const MIN_PASSWORD_LENGTH = 6;
-const MAX_PASSWORD_LENGTH = 128;
+const MAX_PASSWORD_BYTES = 72; // bcrypt silently truncates passwords longer than 72 UTF-8 bytes
 
 router.post('/signup', async (req, res, next) => {
   try {
@@ -32,10 +32,10 @@ router.post('/signup', async (req, res, next) => {
 
     if (
       password.length < MIN_PASSWORD_LENGTH ||
-      password.length > MAX_PASSWORD_LENGTH
+      Buffer.byteLength(password, 'utf8') > MAX_PASSWORD_BYTES
     ) {
       return res.status(400).json({
-        error: `Password must be between ${MIN_PASSWORD_LENGTH} and ${MAX_PASSWORD_LENGTH} characters`,
+        error: `Password must be at least ${MIN_PASSWORD_LENGTH} characters and at most ${MAX_PASSWORD_BYTES} bytes`,
       });
     }
 

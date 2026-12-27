@@ -70,6 +70,37 @@ export default function MatchCentre({
   // Admin simulate state
   const [simLoading, setSimLoading] = useState(false);
 
+  // Authoritative sequence guard so stale REST/replayed events cannot overwrite newer state
+  const latestSeqRef = useRef(0);
+  const activeInningsIdRef = useRef(null);
+  const activeCycleIdRef = useRef(null);
+
+  const applyAuthoritativeMatch = useCallback((incomingMatch, { replaceBalls = false } = {}) => {
+    if (!incomingMatch) return;
+    const incomingSeq = incomingMatch.lastBallSeq || 0;
+    if (incomingSeq < latestSeqRef.current) {
+      return;
+    }
+
+    const cycleChanged =
+      activeCycleIdRef.current &&
+      incomingMatch.activeCycleId &&
+      incomingMatch.activeCycleId !== activeCycleIdRef.current;
+    const inningsChanged =
+      activeInningsIdRef.current &&
+      incomingMatch.currentInnings?.id &&
+      incomingMatch.currentInnings.id !== activeInningsIdRef.current;
+
+    latestSeqRef.current = incomingSeq;
+    activeCycleIdRef.current = incomingMatch.activeCycleId || null;
+    activeInningsIdRef.current = incomingMatch.currentInnings?.id || null;
+
+    setMatch(incomingMatch);
+    if (replaceBalls || cycleChanged || inningsChanged) {
+      setBalls(incomingMatch.recentBalls || []);
+    }
+  }, []);
+
   const loadMatchData = useCallback(async () => {
     try {
       const [matchRes, lbRes, chatRes] = await Promise.all([
@@ -77,22 +108,16 @@ export default function MatchCentre({
         fetchLeaderboard(matchId),
         fetchChatHistory(matchId),
       ]);
-      setMatch(matchRes.match);
-      setBalls(matchRes.match?.recentBalls || []);
+      applyAuthoritativeMatch(matchRes.match, { replaceBalls: true });
       setLeaderboard(lbRes.leaderboard || []);
       setChatMessages(chatRes.messages || []);
       setLoadError('');
-
-      const curOver = matchRes.match?.currentInnings
-        ? Math.floor(matchRes.match.currentInnings.legalBalls / 6) + 2
-        : 2;
-      setPredOver(Math.min(matchRes.match?.oversPerInnings || 20, curOver));
     } catch (err) {
       setLoadError(err.message || 'Failed to load match data.');
     } finally {
       setLoading(false);
     }
-  }, [matchId]);
+  }, [matchId, applyAuthoritativeMatch]);
 
   useEffect(() => {
     loadMatchData();
@@ -112,35 +137,102 @@ export default function MatchCentre({
     chatEndRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
   }, [chatMessages.length]);
 
+  const refreshAuthoritativeMatch = useCallback(() => {
+    fetchMatch(matchId)
+      .then((res) => applyAuthoritativeMatch(res.match))
+      .catch(() => {});
+  }, [matchId, applyAuthoritativeMatch]);
+
   const handleWsBall = useCallback(
     (ballMsg) => {
+      if (typeof ballMsg?.seq !== 'number') return;
+
+      // Ignore historical/replayed deliveries older than our authoritative state
+      if (ballMsg.seq <= latestSeqRef.current) {
+        return;
+      }
+
+      const cycleChanged =
+        activeCycleIdRef.current &&
+        ballMsg.matchCycleId &&
+        ballMsg.matchCycleId !== activeCycleIdRef.current;
+      const inningsChanged =
+        activeInningsIdRef.current &&
+        ballMsg.inningsId &&
+        ballMsg.inningsId !== activeInningsIdRef.current;
+
+      latestSeqRef.current = ballMsg.seq;
+
+      if (cycleChanged || inningsChanged) {
+        // New innings or match cycle started: fetch full authoritative state
+        activeCycleIdRef.current = ballMsg.matchCycleId || activeCycleIdRef.current;
+        activeInningsIdRef.current = ballMsg.inningsId || activeInningsIdRef.current;
+        refreshAuthoritativeMatch();
+        if (isAuthenticated && token) {
+          fetchMyPredictions(matchId, token)
+            .then((res) => setMyPredictions(res.predictions || []))
+            .catch(() => {});
+        }
+        return;
+      }
+
       setBalls((prev) => {
         if (prev.some((b) => b.seq === ballMsg.seq)) return prev;
-        return [ballMsg, ...prev].slice(0, 40);
+        // Only keep balls belonging to the current innings
+        const filtered = ballMsg.inningsId
+          ? prev.filter((b) => b.inningsId === ballMsg.inningsId)
+          : prev;
+        return [ballMsg, ...filtered].slice(0, 40);
       });
 
       if (ballMsg.scoreboard) {
-        setMatch((prev) =>
-          prev
-            ? {
-                ...prev,
-                lastBallSeq: Math.max(prev.lastBallSeq || 0, ballMsg.seq),
-                currentInnings: {
-                  ...prev.currentInnings,
-                  ...ballMsg.scoreboard,
-                },
-              }
-            : prev
-        );
+        setMatch((prev) => {
+          if (!prev) return prev;
+          if (ballMsg.seq < (prev.lastBallSeq || 0)) return prev;
+
+          const updatedSummary = {
+            battingTeam: ballMsg.scoreboard.battingTeam,
+            runs: ballMsg.scoreboard.runs,
+            wickets: ballMsg.scoreboard.wickets,
+            overs: ballMsg.scoreboard.overs,
+            status: ballMsg.scoreboard.status,
+          };
+
+          return {
+            ...prev,
+            lastBallSeq: ballMsg.seq,
+            target:
+              ballMsg.scoreboard.target !== undefined
+                ? ballMsg.scoreboard.target
+                : prev.target,
+            requiredRunRate:
+              ballMsg.scoreboard.requiredRunRate !== undefined
+                ? ballMsg.scoreboard.requiredRunRate
+                : prev.requiredRunRate,
+            currentInnings: {
+              ...prev.currentInnings,
+              ...ballMsg.scoreboard,
+            },
+            innings1Summary:
+              ballMsg.scoreboard.inningsNumber === 1
+                ? updatedSummary
+                : prev.innings1Summary,
+            innings2Summary:
+              ballMsg.scoreboard.inningsNumber === 2
+                ? updatedSummary
+                : prev.innings2Summary,
+          };
+        });
       }
 
+      // Refresh full batting/bowling stats and transitions on wicket, over end, or innings completion
       if (
         ballMsg.isWicket ||
-        (ballMsg.scoreboard && ballMsg.scoreboard.legalBalls % 6 === 0)
+        (ballMsg.scoreboard &&
+          (ballMsg.scoreboard.legalBalls % 6 === 0 ||
+            ballMsg.scoreboard.status === 'COMPLETED'))
       ) {
-        fetchMatch(matchId)
-          .then((res) => setMatch(res.match))
-          .catch(() => {});
+        refreshAuthoritativeMatch();
         if (isAuthenticated && token) {
           fetchMyPredictions(matchId, token)
             .then((res) => setMyPredictions(res.predictions || []))
@@ -148,7 +240,7 @@ export default function MatchCentre({
         }
       }
     },
-    [matchId, isAuthenticated, token]
+    [matchId, isAuthenticated, token, refreshAuthoritativeMatch]
   );
 
   const handleWsCommentary = useCallback((msg) => {
@@ -199,6 +291,29 @@ export default function MatchCentre({
       Math.floor(match.currentInnings.legalBalls / 6) + 2
     );
   }, [match]);
+
+  const hasUnlockedOver = useMemo(() => {
+    if (!match?.currentInnings) return false;
+    const currentStartedOver =
+      Math.floor(match.currentInnings.legalBalls / 6) + 1;
+    return currentStartedOver < match.oversPerInnings;
+  }, [match]);
+
+  // Keep prediction target synchronized so it never stays stuck on a locked/completed over
+  useEffect(() => {
+    if (!match?.currentInnings) return;
+    setPredOver((prev) => {
+      const numericPrev = Number(prev);
+      if (
+        !Number.isInteger(numericPrev) ||
+        numericPrev < nextAvailableOver ||
+        numericPrev > match.oversPerInnings
+      ) {
+        return nextAvailableOver;
+      }
+      return prev;
+    });
+  }, [nextAvailableOver, match?.oversPerInnings, match?.currentInningsNumber, match?.activeCycleId]);
 
   const handlePredictionSubmit = async (e) => {
     e.preventDefault();
@@ -271,7 +386,7 @@ export default function MatchCentre({
     setSimLoading(true);
     try {
       const res = await simulateBall(matchId, token);
-      setMatch(res.match);
+      applyAuthoritativeMatch(res.match);
     } catch (err) {
       setLoadError(err.message);
     } finally {
@@ -307,8 +422,14 @@ export default function MatchCentre({
   }
 
   const ci = match?.currentInnings;
-  const inn1 = match?.innings1Summary;
-  const inn2 = match?.innings2Summary;
+  const inn1 =
+    ci?.inningsNumber === 1
+      ? ci
+      : match?.innings1Summary;
+  const inn2 =
+    ci?.inningsNumber === 2
+      ? ci
+      : match?.innings2Summary;
   const runsNeeded =
     match?.target != null && ci ? Math.max(0, match.target - ci.runs) : null;
 
@@ -802,12 +923,14 @@ export default function MatchCentre({
                 <button
                   type="submit"
                   className="primary-button full-width"
-                  disabled={predSubmitting}
+                  disabled={predSubmitting || !hasUnlockedOver}
                 >
                   {isAuthenticated
-                    ? predSubmitting
-                      ? 'Locking in...'
-                      : 'Lock In Prediction'
+                    ? !hasUnlockedOver
+                      ? 'All Overs Locked'
+                      : predSubmitting
+                        ? 'Locking in...'
+                        : 'Lock In Prediction'
                     : 'Log In to Predict'}
                 </button>
               </form>

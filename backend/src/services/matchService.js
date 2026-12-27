@@ -370,6 +370,8 @@ export async function simulateNextBall(matchId, presetOutcome) {
       }),
       scoreboard: {
         id: currentInnings.id,
+        matchCycleId: cycle.id,
+        cycleNumber: match.currentCycleNumber,
         inningsNumber: currentInnings.inningsNumber,
         battingTeam: currentInnings.battingTeam,
         bowlingTeam: currentInnings.bowlingTeam,
@@ -378,6 +380,13 @@ export async function simulateNextBall(matchId, presetOutcome) {
         legalBalls: newLegalBalls,
         overs: formatOvers(newLegalBalls),
         runRate: calculateRunRate(newRuns, newLegalBalls),
+        target,
+        requiredRunRate: calculateRequiredRunRate(
+          target,
+          newRuns,
+          newLegalBalls,
+          match.oversPerInnings
+        ),
         status: inningsEnded ? 'COMPLETED' : 'LIVE',
       },
       inningsCompleted: inningsEnded,

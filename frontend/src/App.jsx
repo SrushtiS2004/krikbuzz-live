@@ -11,16 +11,19 @@ export default function App() {
   const [lastChecked, setLastChecked] = useState(null);
   const [showAuthModal, setShowAuthModal] = useState(false);
 
-  const checkBackend = useCallback(async (signal) => {
-    setStatus('loading');
-    setErrorMessage('');
+  const checkBackend = useCallback(async (signal, { silent = false } = {}) => {
+    if (!silent) {
+      setStatus('loading');
+      setErrorMessage('');
+    }
 
     try {
       await fetchHealthStatus(signal);
       setStatus('connected');
+      setErrorMessage('');
       setLastChecked(new Date().toLocaleTimeString());
     } catch (err) {
-      if (err.name === 'AbortError') return;
+      if (err.name === 'AbortError' && signal?.aborted) return;
       setStatus('error');
       setErrorMessage(
         err.message || 'Unable to reach the Krikbuzz Live backend server.'
@@ -34,6 +37,15 @@ export default function App() {
     checkBackend(controller.signal);
     return () => controller.abort();
   }, [checkBackend]);
+
+  // Keep REST API status accurate over time: retry quickly when down, poll gently when OK
+  useEffect(() => {
+    const delayMs = status === 'error' ? 3000 : 10000;
+    const timer = setInterval(() => {
+      checkBackend(undefined, { silent: true });
+    }, delayMs);
+    return () => clearInterval(timer);
+  }, [status, checkBackend]);
 
   useEffect(() => {
     if (isAuthenticated) {
@@ -58,10 +70,17 @@ export default function App() {
           <div className="header-right">
             <span
               className={`health-dot-pill status-${status}`}
+              role="button"
+              tabIndex={0}
+              onClick={() => checkBackend()}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' || e.key === ' ') checkBackend();
+              }}
+              style={{ cursor: 'pointer' }}
               title={
                 status === 'connected'
-                  ? `API connected (${lastChecked})`
-                  : errorMessage || 'Checking API'
+                  ? `API connected (${lastChecked}) · Click to re-check`
+                  : `${errorMessage || 'Checking API'} · Click to retry`
               }
             >
               <span className="status-dot" aria-hidden="true" />

@@ -259,7 +259,8 @@ function buildDeterministicMatchAnswer(question, match) {
 
   if (/\b(last\s*ball|recent|latest\s*delivery)\b/.test(q)) {
     if (!lastBall) return 'No deliveries have been recorded in the current innings yet.';
-    return `Last ball (seq #${lastBall.seq}, over ${lastBall.over}.${lastBall.ballInOver}): ${lastBall.batsman?.name || 'Batter'} vs ${lastBall.bowler?.name || 'Bowler'} — ${lastBall.isWicket ? `WICKET (${lastBall.wicketType})` : `${lastBall.runs + lastBall.extras} run(s)${lastBall.extraType !== 'NONE' ? ` (${lastBall.extraType})` : ''}`}.`;
+    const overLabel = `${lastBall.over - 1}.${lastBall.ballInOver}`;
+    return `Last ball (seq #${lastBall.seq}, over ${overLabel}): ${lastBall.batsman?.name || 'Batter'} vs ${lastBall.bowler?.name || 'Bowler'} — ${lastBall.isWicket ? `WICKET (${lastBall.wicketType})` : `${lastBall.runs + lastBall.extras} run(s)${lastBall.extraType !== 'NONE' ? ` (${lastBall.extraType})` : ''}`}.`;
   }
 
   if (/\b(run\s*rate|rr)\b/.test(q)) {

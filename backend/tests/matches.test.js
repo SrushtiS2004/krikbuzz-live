@@ -8,6 +8,7 @@ import { hashPassword } from '../src/utils/auth.js';
 import {
   calculateRequiredRunRate,
   calculateRunRate,
+  computeInningsStats,
   formatOvers,
 } from '../src/services/cricketEngine.js';
 
@@ -101,6 +102,28 @@ describe('Phase 4: Cricket Scoring Engine and Simulator (M2)', () => {
     assert.equal(formatOvers(12), '2.0');
     assert.equal(calculateRunRate(36, 24), 9);
     assert.equal(calculateRequiredRunRate(50, 20, 30, 10), 6);
+  });
+
+  it('excludes RUN_OUT from bowler wickets and handles WIDE/NO_BALL stats accurately', () => {
+    const players = new Map([
+      ['bat1', { id: 'bat1', name: 'Batter One' }],
+      ['bowl1', { id: 'bowl1', name: 'Bowler One' }],
+    ]);
+    const stats = computeInningsStats(
+      [
+        { batsmanId: 'bat1', bowlerId: 'bowl1', runs: 0, extras: 1, extraType: 'WIDE', isLegal: false, isWicket: false },
+        { batsmanId: 'bat1', bowlerId: 'bowl1', runs: 4, extras: 1, extraType: 'NO_BALL', isLegal: false, isWicket: false },
+        { batsmanId: 'bat1', bowlerId: 'bowl1', runs: 0, extras: 0, extraType: 'NONE', isLegal: true, isWicket: true, wicketType: 'RUN_OUT' },
+        { batsmanId: 'bat1', bowlerId: 'bowl1', runs: 0, extras: 0, extraType: 'NONE', isLegal: true, isWicket: true, wicketType: 'BOWLED' },
+      ],
+      players
+    );
+
+    assert.equal(stats.batting[0].runs, 4);
+    assert.equal(stats.batting[0].ballsFaced, 3); // WIDE excluded; NO_BALL + 2 legal counted
+    assert.equal(stats.bowling[0].legalBalls, 2);
+    assert.equal(stats.bowling[0].runsConceded, 6); // 1 wide + 5 no-ball
+    assert.equal(stats.bowling[0].wickets, 1); // Only BOWLED, NOT RUN_OUT
   });
 
   it('GET /api/matches returns matches including demo and test match', async () => {

@@ -69,6 +69,13 @@ describe('Phase 3: Health, Auth, and Role-Based Authorization', () => {
       password: 'password123',
     });
     assert.equal(shortName.status, 400);
+
+    const tooLongPassword = await request(app).post('/api/auth/signup').send({
+      name: 'Long Pass Fan',
+      email: `longpass.${runId}@example.com`,
+      password: 'a'.repeat(73),
+    });
+    assert.equal(tooLongPassword.status, 400);
   });
 
   it('signs up a new fan, hashes password, and excludes passwordHash', async () => {

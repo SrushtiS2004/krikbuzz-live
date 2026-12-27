@@ -176,6 +176,7 @@ describe('Phase 5: Native WebSocket and Ordered Replay (M3)', () => {
     );
     const elapsedMs = Date.now() - start;
     await simPromise;
+    console.log(`[WS_BENCH] 50-client live ball delivery latency: ${elapsedMs}ms`);
 
     assert.ok(
       elapsedMs < 1000,
