@@ -18,8 +18,8 @@ async function start() {
     await attachRedisPubSub();
   }
 
-  server.listen(PORT, () => {
-    console.log(`Krikbuzz Live backend listening on http://localhost:${PORT}`);
+  server.listen(PORT, '0.0.0.0', () => {
+    console.log(`Krikbuzz Live backend listening on http://0.0.0.0:${PORT}`);
     if (process.env.DISABLE_SIMULATOR !== 'true') {
       startSimulator('demo');
     }

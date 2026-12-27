@@ -160,18 +160,33 @@ $env:PORT=5001; $env:REDIS_URL="redis://localhost:6379"; npm start
 
 Both instances synchronize WebSocket events (`ball`, `commentary`, `leaderboard`, `chat`, `summary`) via Redis Pub/Sub while a distributed Redis leader lock ensures only one instance runs the match simulator.
 
+## Test Logins (Evaluators)
+
+- **Fan account:** Any evaluator can sign up instantly via the UI (**Log In / Sign Up**) or `POST /api/auth/signup` (`role: "FAN"` enforced server-side).
+- **Admin account:** Seeded idempotently from `ADMIN_NAME`, `ADMIN_EMAIL`, and `ADMIN_PASSWORD` environment variables during `node prisma/seed.js` (never hardcoded or committed to Git).
+
 ## Deployment Notes
 
-- **Backend + PostgreSQL (e.g., Render / Railway / Fly.io):**
-  - Build command: `npm install && npx prisma generate && npx prisma migrate deploy && npx prisma db seed`
-  - Start command: `npm start`
-  - Set env vars: `DATABASE_URL`, `JWT_SECRET`, `JWT_EXPIRES_IN`, `CORS_ORIGIN` (your deployed frontend URL), `ADMIN_EMAIL`, `ADMIN_PASSWORD`, `SIMULATOR_INTERVAL_MS=2500`, and optional `GEMINI_API_KEY` / `GROQ_API_KEY` / `OPENROUTER_API_KEY`.
-  - Health check path: `/api/health`.
-- **Frontend (e.g., Vercel / Netlify):**
-  - Root directory: `frontend`
-  - Build command: `npm run build`
-  - Output directory: `dist`
-  - Set env vars: `VITE_API_BASE_URL` (`https://<backend-url>`) and `VITE_WS_BASE_URL` (`wss://<backend-url>`).
+### 1. Cloud PostgreSQL (Neon Free Tier)
+1. Create a Neon project and copy the **direct** (non-pooler) `DATABASE_URL`.
+2. Migrations & seed run automatically via `npm run start:prod` (`npx prisma migrate deploy && node prisma/seed.js && node src/server.js`).
+
+### 2. Backend Hosting (Render / Railway)
+- **Root directory:** `backend`
+- **Build command:** `npm install && npx prisma generate`
+- **Start command:** `npm run start:prod`
+- **Health check path:** `/api/health`
+- **Required env vars:** `DATABASE_URL`, `JWT_SECRET`, `JWT_EXPIRES_IN=7d`, `CORS_ORIGIN` (comma-separated Vercel URLs), `ADMIN_NAME`, `ADMIN_EMAIL`, `ADMIN_PASSWORD`, `SIMULATOR_INTERVAL_MS=2500`, `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, `VAPID_SUBJECT`.
+- **Optional env vars:** `REDIS_URL` (Upstash `rediss://...`), `AI_PROVIDER=groq`, `GROQ_API_KEY`, `AI_MODEL=openai/gpt-oss-20b`, `AI_AUTO_COMMENTARY=false`, `AI_AUTO_SUMMARY=false`.
+- *Free-tier note:* Render's free web service sleeps after ~15 min of HTTP inactivity, which pauses the simulator unless kept warm or upgraded. Railway provides a limited trial credit; for guaranteed 24/7 operation through **Jan 31, 2027** without sleep, a small always-on instance (~$5–7/mo) or external uptime monitor on `/api/health` is recommended.
+
+### 3. Frontend Hosting (Vercel)
+- **Root directory:** `frontend`
+- **Framework:** Vite
+- **Build command:** `npm run build`
+- **Output directory:** `dist`
+- **SPA rewrites & SW headers:** Configured via `frontend/vercel.json`.
+- **Env vars:** `VITE_API_BASE_URL=https://<backend-domain>` and `VITE_WS_BASE_URL=wss://<backend-domain>`.
 
 ## Known Limitations
 

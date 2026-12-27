@@ -82,11 +82,11 @@ describe('Phase 16: G1 Redis Multi-Instance Coordination (Unit Tests)', () => {
     const key = 'krikbuzz:sim-lock:demo';
 
     // Instance A acquires lock
-    assert.equal(await acquireOrRenewSimulatorLock(mock, key, 'inst-A', 8000), true);
+    assert.equal(await acquireOrRenewSimulatorLock(mock, key, 'inst-A', 8000, false), true);
     // Instance B cannot steal lock
-    assert.equal(await acquireOrRenewSimulatorLock(mock, key, 'inst-B', 8000), false);
-    // Instance A renews its own lock
-    assert.equal(await acquireOrRenewSimulatorLock(mock, key, 'inst-A', 8000), true);
+    assert.equal(await acquireOrRenewSimulatorLock(mock, key, 'inst-B', 8000, false), false);
+    // Instance A renews its own lock (1-command renew path)
+    assert.equal(await acquireOrRenewSimulatorLock(mock, key, 'inst-A', 8000, true), true);
     // Instance B cannot release Instance A's lock
     await releaseSimulatorLock(mock, key, 'inst-B');
     assert.equal(mock.getHolder(), 'inst-A');

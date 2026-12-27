@@ -28,18 +28,19 @@ export async function acquireOrRenewSimulatorLock(
   client,
   lockKey,
   ownerToken,
-  ttlMs
+  ttlMs,
+  currentlyLeader = false
 ) {
-  // Try renewing first if we already hold the lock
-  const renewed = await client.eval(RENEW_LOCK_SCRIPT, {
-    keys: [lockKey],
-    arguments: [ownerToken, String(ttlMs)],
-  });
-  if (Number(renewed) === 1) {
-    return true;
+  if (currentlyLeader) {
+    // Only run renew Lua script when we already hold the lock (1 Redis cmd/tick)
+    const renewed = await client.eval(RENEW_LOCK_SCRIPT, {
+      keys: [lockKey],
+      arguments: [ownerToken, String(ttlMs)],
+    });
+    return Number(renewed) === 1;
   }
 
-  // Otherwise try atomic SET NX PX acquisition
+  // Only run atomic SET NX PX when not currently leader (1 Redis cmd/tick)
   const acquired = await client.set(lockKey, ownerToken, {
     NX: true,
     PX: ttlMs,
@@ -84,7 +85,8 @@ export function startSimulator(matchId = 'demo') {
           cmdClient,
           currentLockKey,
           currentOwnerToken,
-          lockTtlMs
+          lockTtlMs,
+          isLeader
         );
         if (!hasLock) {
           isLeader = false;

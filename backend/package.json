@@ -4,8 +4,13 @@
   "description": "Backend API server for Krikbuzz Live",
   "main": "src/server.js",
   "type": "module",
+  "engines": {
+    "node": ">=20"
+  },
   "scripts": {
     "start": "node src/server.js",
+    "start:prod": "npx prisma migrate deploy && node prisma/seed.js && node src/server.js",
+    "build": "prisma generate",
     "dev": "node --watch src/server.js",
     "test": "node --test --test-concurrency=1 tests/**/*.test.js",
     "db:generate": "prisma generate",
