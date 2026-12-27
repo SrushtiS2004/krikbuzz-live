@@ -87,6 +87,11 @@ The schema is defined in [backend/prisma/schema.prisma](file:///d:/Acciojob/krik
 - **Split-Brain Protection:** When `REDIS_URL` is configured but temporarily unavailable, `simulator.js` **fails closed** instead of allowing multiple instances to simulate simultaneously.
 - **Upstash Command Budget Estimate (continuous 2.5s simulator, 1 leader + 1 standby):** ~2 leader lock checks + 2 publishes (`ball` + `commentary`) ≈ `4`–`5` cmds/tick ≈ `100` cmds/min ≈ `144,000` cmds/day (note: exceeds free-tier Upstash limits if left running 24/7 for a month at 2.5s intervals; slow `SIMULATOR_INTERVAL_MS` to `3000ms` or monitor Upstash dashboard quota).
 
+## Bonus Features (Phase 17)
+- **Wicket Push Notifications:** Uses `web-push` with VAPID keys (`VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, `VAPID_SUBJECT`). Subscriptions persist in `PushSubscription` (`@@unique(endpoint)`). On wickets, `enqueueWicketPush` sends notifications asynchronously, deduplicates across instances via Redis `SET krikbuzz:push-wicket:<ball.id> 1 NX EX 3600`, and deletes expired (`404`/`410`) endpoints automatically.
+- **Offline PWA:** Single unified service worker (`frontend/public/sw.js`) caches only app shell & static assets (never `/api/*` or `/ws`) and handles `push` / `notificationclick`. The client caches the last public match snapshot in `localStorage`, shows an `Offline` indicator + timestamp, disables mutations offline, and auto-resyncs on `online`. Requires **HTTPS** in production (or `localhost` in development).
+- **Voice Ask the Match:** Uses browser `SpeechRecognition` (user-activated, editable transcript) routed through existing `/api/matches/:id/ask`, plus optional `speechSynthesis` playback. No extra paid speech APIs or AI quota usage.
+
 ## Scaling to 100,000 Concurrent Fans
 - **What breaks first:** A single Node.js process holding 100k WebSocket sockets will exhaust memory/file descriptors and CPU fan-out time; polling/replay bursts hitting PostgreSQL directly will saturate the Prisma connection pool.
 - **How to scale:**

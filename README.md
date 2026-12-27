@@ -22,6 +22,9 @@ AI-powered real-time cricket match centre with live scores, ordered WebSocket re
 - [x] **M7 — Product Quality:** Mobile-responsive dark UI, loading/empty/error/reconnecting states, accessible labels and keyboard focus states.
 - [x] **G1 — Multi-Instance Redis Support (Verified Live on Upstash TLS):** Configured via `REDIS_URL` (`rediss://...`). Verified live cross-instance Pub/Sub for `ball`, `chat`, `leaderboard`, `commentary`, and `summary` (`68ms`), distributed simulator leader lock & failover (`122ms`), split-brain fail-closed protection, shared Redis sorted-set chat rate limiting (`5/10s`), distributed AI job deduplication (`SET NX EX`), and atomic Lua shared AI quota management. Falls back cleanly to single-instance mode when `REDIS_URL` is unset.
 - [x] **G2 — AI Innings Summary:** 3-highlight innings summary stored in `Innings.aiSummary`, broadcast via WS, and displayed in Scorecard.
+- [x] **Bonus 1 — Wicket Push Notifications:** Web Push API + VAPID (`web-push`), `PushSubscription` Prisma model, `/api/push/vapid-public-key`, `/api/push/subscribe`, `/api/push/unsubscribe`, Redis cross-instance dedupe, auto-cleanup of expired (`404`/`410`) subscriptions, and **Enable Wicket Alerts** button.
+- [x] **Bonus 2 — Offline PWA:** Web app manifest (`manifest.webmanifest`), SVG icon, unified service worker (`sw.js`) caching app shell + static assets (never caching auth/API mutations), offline public scorecard cache with clear **Offline** indicator + timestamp, disabled mutations offline, and `Install App` prompt support.
+- [x] **Bonus 3 — Voice Ask the Match:** Browser `SpeechRecognition` mic button beside Ask input (user-triggered, editable transcript), routed through the existing grounded `/api/matches/:id/ask` API, plus optional `speechSynthesis` playback (**Listen / Stop Speaking**).
 
 ## Project Structure
 
@@ -183,6 +186,7 @@ Both instances synchronize WebSocket events (`ball`, `commentary`, `leaderboard`
   - **Phase 14 (Bug Fixes & Verification):** Fixed API health polling, scoreboard/KPI WebSocket synchronization, prediction target auto-advance, `FOR UPDATE` prediction lock, `RUN_OUT`/wide/no-ball regression tests, and `bcrypt` 72-byte limit.
   - **Phase 15 (Groq Quota-Aware AI Integration):** Connected Groq (`openai/gpt-oss-20b` with `reasoning_effort: "low"` and `max_completion_tokens`), added persistent `aiQuotaManager.js`, factual commentary validation, structured JSON moderation, plain-English grounded Ask the Match, and G2 3-highlight innings summaries. Verified with 29 mocked tests + controlled live Groq calls.
   - **Phase 16 (G1 Redis Multi-Instance Support):** Added optional `redis` client, cross-instance Pub/Sub event sync with `INSTANCE_ID` loop prevention, distributed simulator leader lock (atomic `SET NX PX` + Lua renew/release), shared Redis sliding-window chat rate limit, and unit tests.
+  - **Phase 17 (All 3 Bonus Features):** Added Web Push wicket notifications (`web-push`, VAPID, `PushSubscription` migration), installable Offline PWA (`manifest.webmanifest`, `sw.js`, offline public scorecard cache), and Voice Ask the Match (`SpeechRecognition` + `speechSynthesis`).
 
 ## Production AI Capacity Note
 

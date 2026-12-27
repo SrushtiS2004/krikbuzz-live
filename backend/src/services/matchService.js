@@ -13,6 +13,7 @@ import {
   settleRemainingInningsPredictions,
 } from './predictionService.js';
 import { enqueueBallCommentary, enqueueInningsSummary } from './aiService.js';
+import { enqueueWicketPush } from './pushService.js';
 
 export function formatBallPayload(ball, extra = {}) {
   return {
@@ -438,6 +439,15 @@ export async function simulateNextBall(matchId, presetOutcome) {
     ball: txResult.ball,
     scoreboard: txResult.scoreboard,
   });
+
+  // Enqueue Web Push notification for wickets asynchronously (never blocks simulator)
+  if (txResult.ball.isWicket) {
+    enqueueWicketPush({
+      matchId,
+      ball: txResult.ball,
+      scoreboard: txResult.scoreboard,
+    });
+  }
 
   const matchSummary = await getMatchSummary(matchId);
 

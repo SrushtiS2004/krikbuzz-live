@@ -9,6 +9,12 @@ import {
   simulateBall,
   submitPrediction,
 } from '../api/match';
+import {
+  fetchVapidPublicKey,
+  subscribeToPush,
+  unsubscribeFromPush,
+  urlBase64ToUint8Array,
+} from '../api/push';
 import { useMatchSocket } from '../hooks/useMatchSocket';
 
 function formatBallBadge(ball) {
@@ -70,6 +76,43 @@ export default function MatchCentre({
   // Admin simulate state
   const [simLoading, setSimLoading] = useState(false);
 
+  // Bonus 1: Web Push state
+  const [pushSubscribed, setPushSubscribed] = useState(false);
+  const [pushBusy, setPushBusy] = useState(false);
+  const [pushNote, setPushNote] = useState('');
+
+  // Bonus 2: Offline PWA state
+  const [isOffline, setIsOffline] = useState(
+    typeof navigator !== 'undefined' ? !navigator.onLine : false
+  );
+  const [offlineSavedAt, setOfflineSavedAt] = useState(null);
+  const [installPrompt, setInstallPrompt] = useState(null);
+
+  // Bonus 3: Voice Ask state
+  const [isListening, setIsListening] = useState(false);
+  const [voiceError, setVoiceError] = useState('');
+  const [speakingId, setSpeakingId] = useState(null);
+  const recognitionRef = useRef(null);
+
+  const offlineCacheKey = `krikbuzz_offline_match_${matchId}`;
+
+  useEffect(() => {
+    const onOnline = () => setIsOffline(false);
+    const onOffline = () => setIsOffline(true);
+    const onBeforeInstall = (e) => {
+      e.preventDefault();
+      setInstallPrompt(e);
+    };
+    window.addEventListener('online', onOnline);
+    window.addEventListener('offline', onOffline);
+    window.addEventListener('beforeinstallprompt', onBeforeInstall);
+    return () => {
+      window.removeEventListener('online', onOnline);
+      window.removeEventListener('offline', onOffline);
+      window.removeEventListener('beforeinstallprompt', onBeforeInstall);
+    };
+  }, []);
+
   // Authoritative sequence guard so stale REST/replayed events cannot overwrite newer state
   const latestSeqRef = useRef(0);
   const activeInningsIdRef = useRef(null);
@@ -99,7 +142,19 @@ export default function MatchCentre({
     if (replaceBalls || cycleChanged || inningsChanged) {
       setBalls(incomingMatch.recentBalls || []);
     }
-  }, []);
+
+    // Cache public match snapshot only (never auth tokens or private data)
+    try {
+      const savedAt = new Date().toLocaleTimeString();
+      localStorage.setItem(
+        offlineCacheKey,
+        JSON.stringify({ match: incomingMatch, savedAt })
+      );
+      setOfflineSavedAt(savedAt);
+    } catch {
+      // Ignore storage quota errors
+    }
+  }, [offlineCacheKey]);
 
   const loadMatchData = useCallback(async () => {
     try {
@@ -113,11 +168,30 @@ export default function MatchCentre({
       setChatMessages(chatRes.messages || []);
       setLoadError('');
     } catch (err) {
+      try {
+        const cached = JSON.parse(localStorage.getItem(offlineCacheKey) || 'null');
+        if (cached?.match) {
+          setMatch(cached.match);
+          setBalls(cached.match.recentBalls || []);
+          setOfflineSavedAt(cached.savedAt || null);
+          setLoadError('');
+          return;
+        }
+      } catch {
+        // Ignore parse failure
+      }
       setLoadError(err.message || 'Failed to load match data.');
     } finally {
       setLoading(false);
     }
-  }, [matchId, applyAuthoritativeMatch]);
+  }, [matchId, applyAuthoritativeMatch, offlineCacheKey]);
+
+  // Refresh authoritative data automatically when connectivity returns
+  useEffect(() => {
+    if (!isOffline) {
+      loadMatchData();
+    }
+  }, [isOffline, loadMatchData]);
 
   useEffect(() => {
     loadMatchData();
@@ -394,6 +468,120 @@ export default function MatchCentre({
     }
   };
 
+  const handleToggleWicketAlerts = async () => {
+    setPushNote('');
+    if (!isAuthenticated) {
+      onOpenAuth?.();
+      return;
+    }
+    if (!('serviceWorker' in navigator) || !('PushManager' in window)) {
+      setPushNote('Push alerts are not supported in this browser.');
+      return;
+    }
+
+    setPushBusy(true);
+    try {
+      const reg = await navigator.serviceWorker.ready;
+      const existing = await reg.pushManager.getSubscription();
+
+      if (pushSubscribed && existing) {
+        await unsubscribeFromPush(token, existing.endpoint);
+        await existing.unsubscribe();
+        setPushSubscribed(false);
+        setPushNote('Wicket alerts disabled.');
+        return;
+      }
+
+      const permission = await Notification.requestPermission();
+      if (permission !== 'granted') {
+        setPushNote('Notification permission denied.');
+        return;
+      }
+
+      const vapidPublicKey = await fetchVapidPublicKey();
+      const sub =
+        existing ||
+        (await reg.pushManager.subscribe({
+          userVisibleOnly: true,
+          applicationServerKey: urlBase64ToUint8Array(vapidPublicKey),
+        }));
+      await subscribeToPush(token, matchId, sub.toJSON());
+      setPushSubscribed(true);
+      setPushNote('Wicket alerts enabled!');
+    } catch (err) {
+      setPushNote(err.message || 'Could not update wicket alerts.');
+    } finally {
+      setPushBusy(false);
+    }
+  };
+
+  const handleInstallApp = async () => {
+    if (!installPrompt) return;
+    installPrompt.prompt();
+    await installPrompt.userChoice.catch(() => {});
+    setInstallPrompt(null);
+  };
+
+  const handleToggleVoice = () => {
+    setVoiceError('');
+    const SpeechRec =
+      window.SpeechRecognition || window.webkitSpeechRecognition;
+    if (!SpeechRec) {
+      setVoiceError('Speech recognition is not supported in this browser.');
+      return;
+    }
+
+    if (isListening) {
+      recognitionRef.current?.stop();
+      setIsListening(false);
+      return;
+    }
+
+    try {
+      const recognition = new SpeechRec();
+      recognition.lang = 'en-IN';
+      recognition.interimResults = false;
+      recognition.maxAlternatives = 1;
+      recognition.onresult = (event) => {
+        const transcript = event.results?.[0]?.[0]?.transcript || '';
+        if (transcript) setQuestion(transcript);
+      };
+      recognition.onerror = (event) => {
+        setVoiceError(
+          event.error === 'not-allowed'
+            ? 'Microphone permission denied.'
+            : `Voice error: ${event.error}`
+        );
+        setIsListening(false);
+      };
+      recognition.onend = () => setIsListening(false);
+      recognitionRef.current = recognition;
+      setIsListening(true);
+      recognition.start();
+    } catch (err) {
+      setVoiceError(err.message || 'Unable to start voice input.');
+      setIsListening(false);
+    }
+  };
+
+  const handleSpeakToggle = (item) => {
+    if (!('speechSynthesis' in window)) {
+      setVoiceError('Text-to-speech is not supported in this browser.');
+      return;
+    }
+    if (speakingId === item.id) {
+      window.speechSynthesis.cancel();
+      setSpeakingId(null);
+      return;
+    }
+    window.speechSynthesis.cancel();
+    const utterance = new SpeechSynthesisUtterance(item.a);
+    utterance.onend = () => setSpeakingId(null);
+    utterance.onerror = () => setSpeakingId(null);
+    setSpeakingId(item.id);
+    window.speechSynthesis.speak(utterance);
+  };
+
   if (loading) {
     return (
       <section className="card loading-card" aria-busy="true">
@@ -439,10 +627,16 @@ export default function MatchCentre({
       <section className="hero-scoreboard" aria-label="Live scoreboard">
         <div className="hero-top-bar">
           <div className="hero-badges">
-            <span className="live-badge">
-              <span className="live-dot" aria-hidden="true" />
-              LIVE
-            </span>
+            {isOffline ? (
+              <span className="meta-pill">
+                OFFLINE{offlineSavedAt ? ` · Saved ${offlineSavedAt}` : ''}
+              </span>
+            ) : (
+              <span className="live-badge">
+                <span className="live-dot" aria-hidden="true" />
+                LIVE
+              </span>
+            )}
             <span className="meta-pill">
               Cycle {match.currentCycleNumber} · Innings{' '}
               {match.currentInningsNumber}
@@ -451,14 +645,38 @@ export default function MatchCentre({
           </div>
 
           <div className="hero-actions">
+            {installPrompt && (
+              <button
+                type="button"
+                className="secondary-button btn-sm"
+                onClick={handleInstallApp}
+              >
+                Install App
+              </button>
+            )}
+            <button
+              type="button"
+              className="secondary-button btn-sm"
+              onClick={handleToggleWicketAlerts}
+              disabled={pushBusy || isOffline}
+              title={pushNote || 'Enable wicket push notifications'}
+            >
+              {pushBusy
+                ? '...'
+                : pushSubscribed
+                  ? 'Alerts On'
+                  : 'Enable Wicket Alerts'}
+            </button>
             <span
-              className={`ws-badge ws-${connectionState}`}
+              className={`ws-badge ws-${isOffline ? 'reconnecting' : connectionState}`}
               title="Real-time WebSocket stream status"
             >
               <span className="status-dot" aria-hidden="true" />
-              {connectionState === 'connected'
-                ? `Live Sync · #${lastSeq}`
-                : `${connectionState} · #${lastSeq}`}
+              {isOffline
+                ? `Offline · #${lastSeq}`
+                : connectionState === 'connected'
+                  ? `Live Sync · #${lastSeq}`
+                  : `${connectionState} · #${lastSeq}`}
             </span>
             {user?.role === 'ADMIN' && (
               <button
@@ -472,6 +690,12 @@ export default function MatchCentre({
             )}
           </div>
         </div>
+
+        {pushNote && (
+          <p className="prev-result-line" role="status">
+            {pushNote}
+          </p>
+        )}
 
         <div className="hero-match-grid">
           <div className="teams-score-block">
@@ -831,20 +1055,40 @@ export default function MatchCentre({
                 <input
                   type="text"
                   className="form-input"
-                  placeholder="Ask a question about the match..."
+                  placeholder={
+                    isOffline
+                      ? 'Reconnect to ask questions...'
+                      : 'Ask a question about the match...'
+                  }
                   maxLength={300}
                   value={question}
                   onChange={(e) => setQuestion(e.target.value)}
-                  disabled={askLoading}
+                  disabled={askLoading || isOffline}
                 />
+                <button
+                  type="button"
+                  className="secondary-button"
+                  onClick={handleToggleVoice}
+                  disabled={askLoading || isOffline}
+                  aria-label={isListening ? 'Stop listening' : 'Ask by voice'}
+                  aria-pressed={isListening}
+                >
+                  {isListening ? 'Stop' : 'Mic'}
+                </button>
                 <button
                   type="submit"
                   className="primary-button"
-                  disabled={askLoading || !question.trim()}
+                  disabled={askLoading || isOffline || !question.trim()}
                 >
                   {askLoading ? 'Asking...' : 'Ask'}
                 </button>
               </form>
+
+              {voiceError && (
+                <div className="alert alert-error" role="alert">
+                  {voiceError}
+                </div>
+              )}
 
               {askError && (
                 <div className="alert alert-error" role="alert">
@@ -858,9 +1102,18 @@ export default function MatchCentre({
                     <div className="qa-q">{item.q}</div>
                     <div className="qa-a">
                       <p>{item.a}</p>
-                      <span className="comm-source">
-                        Source: {item.source}
-                      </span>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap' }}>
+                        <span className="comm-source">
+                          Source: {item.source}
+                        </span>
+                        <button
+                          type="button"
+                          className="prompt-chip"
+                          onClick={() => handleSpeakToggle(item)}
+                        >
+                          {speakingId === item.id ? 'Stop Speaking' : 'Listen'}
+                        </button>
+                      </div>
                     </div>
                   </div>
                 ))}
@@ -950,15 +1203,17 @@ export default function MatchCentre({
                 <button
                   type="submit"
                   className="primary-button full-width"
-                  disabled={predSubmitting || !hasUnlockedOver}
+                  disabled={predSubmitting || !hasUnlockedOver || isOffline}
                 >
-                  {isAuthenticated
-                    ? !hasUnlockedOver
-                      ? 'All Overs Locked'
-                      : predSubmitting
-                        ? 'Locking in...'
-                        : 'Lock In Prediction'
-                    : 'Log In to Predict'}
+                  {isOffline
+                    ? 'Offline — Reconnect to Predict'
+                    : isAuthenticated
+                      ? !hasUnlockedOver
+                        ? 'All Overs Locked'
+                        : predSubmitting
+                          ? 'Locking in...'
+                          : 'Lock In Prediction'
+                      : 'Log In to Predict'}
                 </button>
               </form>
 
@@ -1081,17 +1336,21 @@ export default function MatchCentre({
                   type="text"
                   className="form-input"
                   placeholder={
-                    isAuthenticated ? 'Share a reaction...' : 'Log in to chat'
+                    isOffline
+                      ? 'Offline — chat disabled'
+                      : isAuthenticated
+                        ? 'Share a reaction...'
+                        : 'Log in to chat'
                   }
                   maxLength={500}
                   value={chatInput}
                   onChange={(e) => setChatInput(e.target.value)}
-                  disabled={chatSending}
+                  disabled={chatSending || isOffline}
                 />
                 <button
                   type="submit"
                   className="primary-button"
-                  disabled={chatSending}
+                  disabled={chatSending || isOffline}
                 >
                   {isAuthenticated ? (chatSending ? '...' : 'Send') : 'Log In'}
                 </button>
