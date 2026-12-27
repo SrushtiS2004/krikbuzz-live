@@ -373,10 +373,20 @@ export default function MatchCentre({
     return currentStartedOver < match.oversPerInnings;
   }, [match]);
 
-  // Keep prediction target synchronized so it never stays stuck on a locked/completed over
+  // Keep prediction target synchronized and reset on innings/cycle transitions
+  const lastPredInningsKeyRef = useRef(null);
   useEffect(() => {
     if (!match?.currentInnings) return;
+    const inningsKey = `${match.activeCycleId || match.currentCycleNumber}:${match.currentInningsNumber}`;
+    const inningsChanged =
+      lastPredInningsKeyRef.current !== null &&
+      lastPredInningsKeyRef.current !== inningsKey;
+    lastPredInningsKeyRef.current = inningsKey;
+
     setPredOver((prev) => {
+      if (inningsChanged) {
+        return nextAvailableOver;
+      }
       const numericPrev = Number(prev);
       if (
         !Number.isInteger(numericPrev) ||
@@ -387,7 +397,13 @@ export default function MatchCentre({
       }
       return prev;
     });
-  }, [nextAvailableOver, match?.oversPerInnings, match?.currentInningsNumber, match?.activeCycleId]);
+  }, [
+    nextAvailableOver,
+    match?.oversPerInnings,
+    match?.currentInningsNumber,
+    match?.currentCycleNumber,
+    match?.activeCycleId,
+  ]);
 
   const handlePredictionSubmit = async (e) => {
     e.preventDefault();

@@ -2,6 +2,13 @@
 
 AI-powered real-time cricket match centre with live scores, ordered WebSocket replay, over predictions, moderated fan chat, and grounded AI commentary & Q&A.
 
+## Live Deployment
+
+- **Frontend (Vercel):** https://krikbuzz-live-three-alpha.vercel.app/
+- **Backend API (Render):** https://krikbuzz-live-backend-qp6z.onrender.com
+- **Health Check:** https://krikbuzz-live-backend-qp6z.onrender.com/api/health
+- **WebSocket:** `wss://krikbuzz-live-backend-qp6z.onrender.com/ws?matchId=demo&since=0`
+
 ## Technology Stack
 
 - **Frontend:** React 18, Vite 6, JavaScript (mobile-first CSS)
