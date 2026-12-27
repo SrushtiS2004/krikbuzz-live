@@ -153,9 +153,14 @@ npm test
 - No LLM API key is configured in this repository yet, so commentary runs in **factual fallback** mode and Q&A uses **PostgreSQL deterministic** lookups until `GEMINI_API_KEY`, `GROQ_API_KEY`, or `OPENROUTER_API_KEY` is added to the runtime environment.
 - Chat rate limiting uses an in-memory sliding window (suitable for single-instance deployment; move to Redis for multi-instance horizontal scaling).
 
-## AI Usage Log
+- **AI Usage Log:**
+  - **Phase 1 (Foundation):** Used AI coding assistant (Antigravity) to scaffold Express health server, React + Vite UI, `.gitignore`, and `README.md`.
+  - **Phase 2 (Database & Data Model):** Used AI assistant to design the Prisma schema, migration, idempotent seed, and `ARCHITECTURE.md`.
+  - **Phase 3 (Auth & RBAC):** Used AI assistant to implement `bcrypt` + JWT auth, role middleware, admin seeding, React `AuthContext`, and integration tests.
+  - **Phases 4–13 (Full Match Centre):** Used AI assistant to build the cricket scoring engine, continuous demo simulator, native `ws` hub with replay, responsive dashboard, predictions/leaderboard, rate-limited moderated chat, grounded AI service, comprehensive test suite, and documentation.
+  - **Phase 14 (Bug Fixes & Verification):** Fixed API health polling, scoreboard/KPI WebSocket synchronization, prediction target auto-advance, `FOR UPDATE` prediction lock, `RUN_OUT`/wide/no-ball regression tests, and `bcrypt` 72-byte limit.
+  - **Phase 15 (Groq Quota-Aware AI Integration):** Connected Groq (`openai/gpt-oss-20b` with `reasoning_effort: "low"` and `max_completion_tokens`), added persistent `aiQuotaManager.js`, factual commentary validation, structured JSON moderation, plain-English grounded Ask the Match, and G2 3-highlight innings summaries. Verified with 29 mocked tests + controlled live Groq calls.
 
-- **Phase 1 (Foundation):** Used AI coding assistant (Antigravity) to scaffold Express health server, React + Vite UI, `.gitignore`, and `README.md`.
-- **Phase 2 (Database & Data Model):** Used AI assistant to design the Prisma schema, migration, idempotent seed, and `ARCHITECTURE.md`.
-- **Phase 3 (Auth & RBAC):** Used AI assistant to implement `bcrypt` + JWT auth, role middleware, admin seeding, React `AuthContext`, and integration tests.
-- **Phases 4–13 (Full Match Centre):** Used AI assistant to build the cricket scoring engine, continuous demo simulator, native `ws` hub with replay, responsive dashboard, predictions/leaderboard, rate-limited moderated chat, grounded AI service (with Gemini/Groq/OpenRouter support + factual fallback), comprehensive test suite, and documentation.
+## Production AI Capacity Note
+
+A continuous 2.5s simulator generates ~28,800 deliveries/day. On a free-tier `openai/gpt-oss-20b` account (100 req/day), `AI_AUTO_COMMENTARY=false` / `AI_COMMENTARY_MODE=selective` preserves quota for user-facing **Ask the Match**, **Chat Moderation**, and **Innings Summaries**. Note that `selective` mode is a quota-limited fallback and does not satisfy every-ball LLM commentary without higher provider quota (e.g., paid tier or higher-RPD non-reasoning model).

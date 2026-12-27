@@ -12,7 +12,7 @@ import {
   settleOverPredictions,
   settleRemainingInningsPredictions,
 } from './predictionService.js';
-import { enqueueBallCommentary } from './aiService.js';
+import { enqueueBallCommentary, enqueueInningsSummary } from './aiService.js';
 
 export function formatBallPayload(ball, extra = {}) {
   return {
@@ -149,6 +149,7 @@ export async function getMatchSummary(matchId) {
           wickets: innings1.wickets,
           overs: formatOvers(innings1.legalBalls),
           status: innings1.status,
+          aiSummary: innings1.aiSummary,
         }
       : null,
     innings2Summary: innings2
@@ -158,6 +159,7 @@ export async function getMatchSummary(matchId) {
           wickets: innings2.wickets,
           overs: formatOvers(innings2.legalBalls),
           status: innings2.status,
+          aiSummary: innings2.aiSummary,
         }
       : null,
     batting,
@@ -427,6 +429,7 @@ export async function simulateNextBall(matchId, presetOutcome) {
     }).catch((err) =>
       console.error('Prediction innings settlement error:', err.message)
     );
+    enqueueInningsSummary(txResult.completedInningsId);
   }
 
   // Enqueue AI/fallback commentary asynchronously (never blocks simulation or WS ball)

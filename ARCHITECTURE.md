@@ -69,9 +69,13 @@ The schema is defined in [backend/prisma/schema.prisma](file:///d:/Acciojob/krik
 - Sliding window rate limit (**5 messages / 10 seconds per user**) executes **before** calling AI moderation.
 - Baseline abuse patterns + optional LLM moderation run before saving or broadcasting. Abusive messages return HTTP `422`. If an explicitly configured AI provider fails, moderation fails closed (`503`).
 
-### 6. Grounded AI Commentary & Ask the Match (M6)
-- **Commentary:** Fire-and-forget bounded queue (max 2 concurrent, max queue 10) runs **after** WebSocket ball broadcast, so AI latency never blocks live delivery. Falls back to factual deterministic commentary when no LLM key is set or a provider fails.
-- **Ask the Match:** Computes stats directly from PostgreSQL, refuses unsupported off-database topics (weather, toss, crowd, stadium, future predictions), treats user questions as untrusted input, and uses strict grounding prompts when an LLM provider is configured.
+### 6. Quota-Aware AI Commentary, Ask the Match, Moderation & Innings Summary (M5, M6, G2)
+- **Groq `openai/gpt-oss-20b`:** Uses `reasoning_effort: "low"` and `max_completion_tokens` (`512` for commentary/moderation, `768` for Ask/summary), validates non-empty `message.content`, and rejects truncated (`finish_reason === "length"`) or malformed outputs.
+- **Centralized Quota Manager (`aiQuotaManager.js`):** Tracks RPM (`10`), RPD (`100`), TPM (`8000`), TPD (`200000`), per-feature daily budgets (`commentary: 30`, `ask: 25`, `moderation: 25`, `summary: 10`, `reserve: 10`), reads Groq `x-ratelimit-*` headers, enforces cooldown on HTTP `429`, and persists usage in `.ai-quota.json` (gitignored).
+- **Commentary Modes (`AI_COMMENTARY_MODE`):** `all` (every ball when sufficient quota exists), `selective` (key moments: wickets, boundaries, over end — quota-limited dev mode), or `disabled` (`AI_AUTO_COMMENTARY=false` uses factual fallback). *Note:* `selective` mode is a quota-limited fallback and does not replace every-ball LLM inference on high-quota accounts.
+- **Ask the Match:** Computes stats directly from PostgreSQL, refuses off-database topics (weather, crowd, toss, future predictions), and replies in plain English grounded strictly in DB JSON.
+- **AI Moderation:** Runs after `5/10s` rate limiting and baseline regex abuse filter; calls Groq for structured `{"decision":"ALLOW"|"BLOCK","reason":"..."}` JSON and fails closed (`503`) if unavailable or malformed.
+- **Innings Summary (G2):** Generates 3 factual highlights asynchronously when an innings ends, stores them in `Innings.aiSummary`, prevents duplicate generation, and broadcasts via WebSocket.
 
 ## Scaling to 100,000 Concurrent Fans
 - **What breaks first:** A single Node.js process holding 100k WebSocket sockets will exhaust memory/file descriptors and CPU fan-out time; polling/replay bursts hitting PostgreSQL directly will saturate the Prisma connection pool.

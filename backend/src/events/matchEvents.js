@@ -35,4 +35,12 @@ export const matchEvents = {
     emitter.on(`chat:${matchId}`, listener);
     return () => emitter.off(`chat:${matchId}`, listener);
   },
+
+  publishSummary(matchId, payload) {
+    emitter.emit(`summary:${matchId}`, payload);
+  },
+  onSummary(matchId, listener) {
+    emitter.on(`summary:${matchId}`, listener);
+    return () => emitter.off(`summary:${matchId}`, listener);
+  },
 };

@@ -766,6 +766,33 @@ export default function MatchCentre({
                   </tbody>
                 </table>
               </div>
+              {match.innings1Summary?.aiSummary && (
+                <div className="qa-item" style={{ marginTop: '1.25rem' }}>
+                  <div className="qa-q">
+                    Innings 1 Summary ({match.innings1Summary.battingTeam})
+                  </div>
+                  <div className="qa-a">
+                    <p style={{ whiteSpace: 'pre-line' }}>
+                      {match.innings1Summary.aiSummary}
+                    </p>
+                    <span className="comm-source">3-Highlight Summary</span>
+                  </div>
+                </div>
+              )}
+
+              {match.innings2Summary?.aiSummary && (
+                <div className="qa-item" style={{ marginTop: '0.85rem' }}>
+                  <div className="qa-q">
+                    Innings 2 Summary ({match.innings2Summary.battingTeam})
+                  </div>
+                  <div className="qa-a">
+                    <p style={{ whiteSpace: 'pre-line' }}>
+                      {match.innings2Summary.aiSummary}
+                    </p>
+                    <span className="comm-source">3-Highlight Summary</span>
+                  </div>
+                </div>
+              )}
             </section>
           )}
 

@@ -166,6 +166,8 @@ backend/dist/
 *.key
 *.crt
 secrets/
+.ai-quota.json
+backend/.ai-quota.json
 
 # OS files
 .DS_Store

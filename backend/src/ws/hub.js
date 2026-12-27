@@ -135,11 +135,20 @@ export function createWebSocketHub(server) {
       }
     });
 
+    const unsubSummary = matchEvents.onSummary(matchId, (payload) => {
+      if (isReplaying) {
+        pendingOtherEvents.push(payload);
+      } else {
+        safeSend(ws, payload);
+      }
+    });
+
     ws.on('close', () => {
       unsubBall();
       unsubCommentary();
       unsubLeaderboard();
       unsubChat();
+      unsubSummary();
     });
 
     try {

@@ -1,4 +1,9 @@
 import 'dotenv/config';
+// Ensure automated test suite never spends real Groq API quota
+delete process.env.GROQ_API_KEY;
+delete process.env.GEMINI_API_KEY;
+delete process.env.OPENROUTER_API_KEY;
+process.env.AI_AUTO_COMMENTARY = 'false';
 import { after, before, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import request from 'supertest';
